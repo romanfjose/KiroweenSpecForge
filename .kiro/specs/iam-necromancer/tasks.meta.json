@@ -1,0 +1,13 @@
+{
+  "pbtResults": {
+    "P1": { "status": "passed", "runs": 250 },
+    "P2": { "status": "passed", "runs": 250 },
+    "P3": { "status": "passed", "runs": 250 },
+    "P4": { "status": "passed", "runs": 250 }
+  },
+  "executionHistory": {
+    "2.1": [{ "executionId": "exec-iam-201", "timestamp": 1795728500000 }],
+    "2.2": [{ "executionId": "exec-iam-202", "timestamp": 1795728600000 }],
+    "2.3": [{ "executionId": "exec-iam-203", "timestamp": 1795728700000 }]
+  }
+}
