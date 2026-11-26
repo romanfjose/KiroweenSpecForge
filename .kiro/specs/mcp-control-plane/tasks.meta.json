@@ -1,0 +1,12 @@
+{
+  "pbtResults": {
+    "P1": { "status": "passed", "runs": 100 },
+    "P2": { "status": "passed", "runs": 100 },
+    "P3": { "status": "passed", "runs": 100 }
+  },
+  "executionHistory": {
+    "4.1": [{ "executionId": "exec-mcp-401", "timestamp": 1795729100000 }],
+    "4.2": [{ "executionId": "exec-mcp-402", "timestamp": 1795729200000 }],
+    "4.3": [{ "executionId": "exec-mcp-403", "timestamp": 1795729300000 }]
+  }
+}
