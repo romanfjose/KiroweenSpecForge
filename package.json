@@ -1,0 +1,36 @@
+{
+  "name": "kiroween-specforge",
+  "version": "1.0.0",
+  "description": "SpecForge — Executable .kiro/specs EARS Compiler, Shrinking Property-Based Fuzzer, Canary Sandbox & Dual-App Skeleton for Kiro IDE & CLI",
+  "license": "MIT",
+  "type": "module",
+  "author": "ZeroBleed Systems (Cuyo Labs)",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "specforge": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "compile": "node cli.mjs compile",
+    "verify": "node cli.mjs verify",
+    "race": "node cli.mjs race",
+    "attest": "node cli.mjs attest",
+    "crew": "node cli.mjs workflow",
+    "mcp": "node mcp-server/index.mjs",
+    "bench": "node benchmarks/run-empirical-suite.mjs"
+  },
+  "keywords": [
+    "kiro",
+    "kiroween",
+    "spec-driven-development",
+    "ears",
+    "property-based-testing",
+    "mcp",
+    "ed25519",
+    "skeleton-crew",
+    "frankenstein"
+  ]
+}

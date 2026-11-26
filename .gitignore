@@ -1,0 +1,10 @@
+node_modules/
+deliverables/
+demo_artifacts/
+state/
+.env
+*.log
+
+# CRITICAL KIROWEEN 2026 RULE: NEVER ignore .kiro/ (instant disqualification if ignored)
+!.kiro/
+!.kiro/**
