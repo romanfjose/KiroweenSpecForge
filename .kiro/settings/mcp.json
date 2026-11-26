@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "specforge": {
+      "command": "node",
+      "args": [
+        "mcp-server/index.mjs"
+      ],
+      "env": {
+        "SPECFORGE_URL": "http://127.0.0.1:4590"
+      },
+      "disabled": false,
+      "autoApprove": [
+        "compile_kiro_specs",
+        "verify_app_invariants",
+        "verify_ed25519_receipt",
+        "inspect_hook_gate"
+      ]
+    }
+  }
+}

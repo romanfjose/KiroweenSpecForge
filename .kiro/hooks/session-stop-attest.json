@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "session-stop-attest",
+      "description": "Emit an Ed25519 + SHA-256 cryptographic Spec-Lock receipt summarizing all compiled EARS clauses and PBT runs when an agent turn completes.",
+      "enabled": true,
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "node cli.mjs attest --quiet"
+      }
+    }
+  ]
+}

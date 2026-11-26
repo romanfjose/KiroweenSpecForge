@@ -1,0 +1,22 @@
+version: "1.0"
+name: autonomous-spec-audit
+description: Kiro Crew multi-agent DAG that compiles .kiro/specs, branches parallel PBT + Canary fuzzing across both Skeleton Crew apps, and joins into an Ed25519 Spec-Lock receipt.
+steps:
+  - id: compile_specs
+    agent: spec-compiler-agent
+    command: "node cli.mjs compile --json"
+    outputs:
+      - spec_ir_manifest
+  - id: verify_branches
+    dependsOn: [compile_specs]
+    branch:
+      - id: audit_iam_necromancer
+        agent: drift-breaker-agent
+        command: "node cli.mjs race --app iam-necromancer --json"
+      - id: audit_webhook_ossuary
+        agent: drift-breaker-agent
+        command: "node cli.mjs race --app webhook-ossuary --json"
+  - id: sign_attestation
+    dependsOn: [verify_branches]
+    agent: patch-surgeon-agent
+    command: "node cli.mjs attest --json"
