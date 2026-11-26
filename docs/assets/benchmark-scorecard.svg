@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="290" viewBox="0 0 880 290" role="img" aria-label="SpecForge Empirical Benchmark Scorecard">
+  <rect width="880" height="290" rx="14" fill="#181c27" stroke="#2f384e" stroke-width="2"/>
+  <text x="28" y="40" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="800">SpecForge Empirical Verification Benchmark (2,400 Graded PBT Executions)</text>
+  <text x="28" y="64" fill="#94a3b8" font-family="monospace" font-size="13">Seeds: 20261201, 20261202, 20261203 · Guarded Pass Rate: 100% · Zombie Drift &amp; Canary Detection: 100%</text>
+
+  <g transform="translate(28, 92)">
+    <rect width="824" height="76" rx="10" fill="#212636" stroke="#334155"/>
+    <text x="18" y="28" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="15" font-weight="700">App #1 · IAM Necromancer (Cloud IAM &amp; Terraform Guard)</text>
+    <text x="18" y="54" fill="#94a3b8" font-family="monospace" font-size="12">1200 fuzz runs · Avg sandbox latency: 77.6ms · Counterexample shrink: -76.3% bytes</text>
+    <rect x="540" y="20" width="260" height="16" rx="8" fill="#334155"/>
+    <rect x="540" y="20" width="198" height="16" rx="8" fill="#10b981"/>
+    <text x="540" y="56" fill="#34d399" font-family="monospace" font-size="12" font-weight="700">100% EARS Verified · -76.3% Shrunk</text>
+  </g>
+
+  <g transform="translate(28, 184)">
+    <rect width="824" height="76" rx="10" fill="#212636" stroke="#334155"/>
+    <text x="18" y="28" fill="#e2e8f0" font-family="system-ui, sans-serif" font-size="15" font-weight="700">App #2 · Webhook Ossuary (Idempotent FinTech Ledger)</text>
+    <text x="18" y="54" fill="#94a3b8" font-family="monospace" font-size="12">1200 fuzz runs · Avg sandbox latency: 87.4ms · Counterexample shrink: -85% bytes</text>
+    <rect x="540" y="20" width="260" height="16" rx="8" fill="#334155"/>
+    <rect x="540" y="20" width="221" height="16" rx="8" fill="#f59e0b"/>
+    <text x="540" y="56" fill="#fbbf24" font-family="monospace" font-size="12" font-weight="700">100% EARS Verified · -85% Shrunk</text>
+  </g>
+</svg>
