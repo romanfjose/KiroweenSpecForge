@@ -1,0 +1,39 @@
+{
+  "name": "spec-compiler-agent",
+  "description": "Compiles .kiro/specs/*/requirements.md EARS clauses into executable AST predicates and enforces 1-to-1 Correctness Property bindings.",
+  "prompt": "file://./prompts/spec-compiler-agent.md",
+  "tools": [
+    "read",
+    "glob",
+    "grep",
+    "@specforge"
+  ],
+  "mcpServers": {
+    "specforge": {
+      "command": "node",
+      "args": ["mcp-server/index.mjs"]
+    }
+  },
+  "resources": [
+    "file://.kiro/steering/*.md",
+    "file://.kiro/specs/**/*.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "match": ["specforge/*"],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": ["**"],
+        "effect": "deny"
+      }
+    ]
+  }
+}

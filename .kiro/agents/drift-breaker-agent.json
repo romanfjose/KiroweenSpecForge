@@ -1,0 +1,48 @@
+{
+  "name": "drift-breaker-agent",
+  "description": "Executes 250+ seeded shrinking property-based fuzz runs and Node --permission Canary Honeypot races across Skeleton Crew apps.",
+  "prompt": "file://./prompts/drift-breaker-agent.md",
+  "tools": [
+    "read",
+    "shell",
+    "@specforge"
+  ],
+  "mcpServers": {
+    "specforge": {
+      "command": "node",
+      "args": ["mcp-server/index.mjs"]
+    }
+  },
+  "resources": [
+    "file://.kiro/steering/*.md",
+    "file://packages/specforge-core/src/*.mjs"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "match": ["specforge/*"],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": ["node cli.mjs *", "npm test*"],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": ["git push*", "rm *", "del *", "curl *"],
+        "effect": "deny"
+      },
+      {
+        "capability": "fs_write",
+        "match": [".kiro/specs/**"],
+        "effect": "deny"
+      }
+    ]
+  }
+}

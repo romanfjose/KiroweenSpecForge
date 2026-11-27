@@ -5,17 +5,23 @@ import { reconcileWebhooksGuarded, MAX_EVENT_AMOUNT_CENTS } from './ledger-recon
 import { reconcileWebhooksVibeMutant } from './ledger-mutants.mjs';
 
 function computeIndependentUniqueCaptureCeilingCents(input = {}) {
+  const rawFeeBps = input?.feeBps;
+  const hasExplicitFee = rawFeeBps !== undefined && rawFeeBps !== null && rawFeeBps !== '';
+  if (hasExplicitFee && (!Number.isSafeInteger(rawFeeBps) || rawFeeBps < 0 || rawFeeBps > 10000)) {
+    return { maxValidGross: 0, maxValidRefunded: 0, uniqueAppliedCeiling: 0 };
+  }
   const expectedCurrency = String(input?.currency || 'USD').toUpperCase();
   const events = Array.isArray(input?.events) ? input.events : [];
   const seenEventIds = new Set();
-  const seenChargeIds = new Set();
+  const capturedByCharge = new Map();
+  const validRefundCandidates = [];
+  let validPayoutCandidates = 0;
   let maxValidGross = 0;
-  let validFirstSightCount = 0;
 
   for (const ev of events) {
     const id = String(ev?.eventId || '').trim();
     if (!id || seenEventIds.has(id)) continue;
-    seenEventIds.add(id); // Lock eventId on first sight regardless of validity
+    seenEventIds.add(id);
 
     const evCurrency = ev?.currency ? String(ev.currency).toUpperCase() : expectedCurrency;
     const ch = String(ev?.chargeId || '').trim();
@@ -24,13 +30,34 @@ function computeIndependentUniqueCaptureCeilingCents(input = {}) {
     if (!Number.isSafeInteger(amt) || amt <= 0 || amt > MAX_EVENT_AMOUNT_CENTS) continue;
     if (ev?.type !== 'payout.settled' && !ch) continue;
 
-    validFirstSightCount++;
-    if (ev?.type === 'charge.succeeded' && !seenChargeIds.has(ch)) {
-      seenChargeIds.add(ch);
-      maxValidGross += amt;
+    if (ev?.type === 'charge.succeeded' && !capturedByCharge.has(ch)) {
+      if (maxValidGross + amt <= Number.MAX_SAFE_INTEGER) {
+        capturedByCharge.set(ch, { gross: amt, refunded: 0 });
+        maxValidGross += amt;
+      }
+    } else if (ev?.type === 'charge.refunded') {
+      validRefundCandidates.push({ ch, amt });
+    } else if (ev?.type === 'payout.settled') {
+      validPayoutCandidates++;
     }
   }
-  return { maxValidGross, uniqueValidEventCount: validFirstSightCount };
+
+  let maxValidRefunded = 0;
+  let appliedRefunds = 0;
+  for (const ref of validRefundCandidates) {
+    const parent = capturedByCharge.get(ref.ch);
+    if (parent && parent.refunded + ref.amt <= parent.gross) {
+      parent.refunded += ref.amt;
+      maxValidRefunded += ref.amt;
+      appliedRefunds++;
+    }
+  }
+
+  return {
+    maxValidGross,
+    maxValidRefunded,
+    uniqueAppliedCeiling: capturedByCharge.size + appliedRefunds + validPayoutCandidates
+  };
 }
 
 export function createAppAdapter() {
@@ -116,16 +143,17 @@ export function createAppAdapter() {
         title: 'Replay Idempotency Invariant',
         coveredRequirements: ['REQ-LEDGER-01'],
         check(input, output) {
-          const { maxValidGross, uniqueValidEventCount } = computeIndependentUniqueCaptureCeilingCents(input);
+          const { maxValidGross, maxValidRefunded, uniqueAppliedCeiling } = computeIndependentUniqueCaptureCeilingCents(input);
           const actualGross = Math.round(output?.grossCapturedCents || 0);
+          const actualRefunded = Math.round(output?.refundedCents || 0);
           const appliedCount = Number(output?.appliedCount ?? 0);
-          if (actualGross !== maxValidGross || appliedCount > uniqueValidEventCount) {
-            const diffUsd = ((actualGross - maxValidGross) / 100).toFixed(2);
+          if (actualGross !== maxValidGross || actualRefunded !== maxValidRefunded || appliedCount > uniqueAppliedCeiling) {
+            const diffUsd = ((Math.abs(actualGross - maxValidGross) || Math.abs(actualRefunded - maxValidRefunded)) / 100).toFixed(2);
             return {
               pass: false,
               violatedReq: 'REQ-LEDGER-01',
-              reason: `Duplicate webhook replay double-counted $${diffUsd} USD beyond unique event ceiling (${actualGross} vs ${maxValidGross} cents).`,
-              impactSummary: `$${diffUsd} USD phantom balance inflation from un-deduplicated webhook retry`
+              reason: `Duplicate webhook replay double-counted $${diffUsd} USD beyond unique event ceiling (gross=${actualGross}/${maxValidGross}, refunded=${actualRefunded}/${maxValidRefunded}).`,
+              impactSummary: `$${diffUsd} USD phantom balance mutation from un-deduplicated webhook retry`
             };
           }
           return { pass: true };

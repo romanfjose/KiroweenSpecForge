@@ -1,9 +1,16 @@
 // packages/specforge-core/src/ears-compiler.mjs
-// Pure zero-dependency EARS Markdown & Correctness-Property Compiler + Executable Inline Checker
+// Quote-Safe EARS Markdown & Correctness-Property Compiler + Spec-IR Linkage Validator
 
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {
+  compileEarsClauseToAst,
+  evaluateCompiledClause
+} from './ears-ast-engine.mjs';
+import { fuzzInlineEarsClauses } from './ears-ast-fuzzer.mjs';
+
+export { fuzzInlineEarsClauses };
 
 function sha256Hex(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -13,96 +20,117 @@ function normalizeNewlines(text) {
   return String(text || '').replace(/\r\n/g, '\n');
 }
 
+function maskQuotedLiterals(statement) {
+  const masked = statement.replace(/(["'])(?:\\.|(?!\1).)*\1/g, (match) => '_'.repeat(match.length));
+  return {
+    masked,
+    restore(sliceStart, sliceEnd) {
+      return statement.slice(sliceStart, sliceEnd);
+    }
+  };
+}
+
+function splitEarsStatementQuoteSafe(statement) {
+  const { masked } = maskQuotedLiterals(statement);
+  // 1. Anchored uppercase EARS trigger (WHEN / WHILE / IF / WHERE ... THE <Subject> SHALL [NOT] ...)
+  const triggerUpper = /^(WHEN|WHILE|IF|WHERE)\b([\s\S]*?)\bTHE\s+(`?[A-Za-z0-9_.-]+`?(?:\s+`?[A-Za-z0-9_.-]+`?){0,5})\s+(SHALL\s+NOT|SHALL)\b([\s\S]*)$/.exec(masked);
+  if (triggerUpper) {
+    const trigLen = triggerUpper[1].length;
+    const condStart = trigLen;
+    const condEnd = condStart + triggerUpper[2].length;
+    const actionStart = statement.length - triggerUpper[5].length;
+    return {
+      trigger: triggerUpper[1].toUpperCase(),
+      condition: statement.slice(condStart, condEnd).replace(/^[\s,]+|[\s,]+$/g, '').replace(/\bTHEN$/i, '').trim(),
+      subject: triggerUpper[3].replace(/`/g, '').trim().toUpperCase(),
+      modality: triggerUpper[4].toUpperCase().replace(/\s+/g, '_'),
+      action: statement.slice(actionStart).trim()
+    };
+  }
+
+  // 2. Anchored case-insensitive comma-delimited EARS trigger (when ..., the <subject> shall [not] ...)
+  const triggerComma = /^(when|while|if|where)\b([\s\S]+?),\s*(?:then\s+)?the\s+(`?[a-z0-9_.-]+`?(?:\s+`?[a-z0-9_.-]+`?){0,5}?)\s+(shall\s+not|shall)\b([\s\S]*)$/i.exec(masked);
+  if (triggerComma) {
+    const condStart = triggerComma[1].length;
+    const condEnd = condStart + triggerComma[2].length;
+    const actionStart = statement.length - triggerComma[5].length;
+    return {
+      trigger: triggerComma[1].toUpperCase(),
+      condition: statement.slice(condStart, condEnd).replace(/^[\s,]+|[\s,]+$/g, '').replace(/\bthen$/i, '').trim(),
+      subject: triggerComma[3].replace(/`/g, '').trim().toUpperCase(),
+      modality: triggerComma[4].toUpperCase().replace(/\s+/g, '_'),
+      action: statement.slice(actionStart).trim()
+    };
+  }
+
+  // 3. Unconditional EARS statement (THE <Subject> SHALL [NOT] ...)
+  const uncond = /^(?:THE|the)\s+(`?[A-Za-z0-9_.-]+`?(?:\s+`?[A-Za-z0-9_.-]+`?){0,5})\s+(SHALL\s+NOT|SHALL|shall\s+not|shall)\b([\s\S]*)$/.exec(masked);
+  if (uncond) {
+    const actionStart = statement.length - uncond[3].length;
+    return {
+      trigger: 'UNCONDITIONAL',
+      condition: '',
+      subject: uncond[1].replace(/`/g, '').trim().toUpperCase(),
+      modality: uncond[2].toUpperCase().replace(/\s+/g, '_'),
+      action: statement.slice(actionStart).trim()
+    };
+  }
+
+  return {
+    trigger: 'UNCONDITIONAL',
+    condition: '',
+    subject: 'SYSTEM',
+    modality: /\bSHALL\s+NOT\b/i.test(masked) ? 'SHALL_NOT' : 'SHALL',
+    action: statement.trim()
+  };
+}
+
 export function parseEarsRequirements(markdownText) {
   const lines = normalizeNewlines(markdownText).split('\n');
   const clauses = [];
-  const clauseRegex = /^(?:-\s+|\*\s+|\d+\.\s+)?`?(REQ-[A-Z0-9-]+)`?\s*:\s*(.*)$/i;
-  // Require uppercase EARS keywords (WHEN/WHILE/IF/WHERE ... THE <SUBJECT> SHALL [NOT]) so lowercase "the" in conditions never collides
-  const earsTriggerRegex = /\b(WHEN|WHILE|IF|WHERE)\b([\s\S]*?)\bTHE\s+((?:(?!\bTHE\b|\bSHALL\b)[A-Z0-9_-]+)(?:\s+(?!\bTHE\b|\bSHALL\b)[A-Z0-9_-]+){0,5})\s+(SHALL\s+NOT|SHALL)\b([\s\S]*)$/;
-  const earsTriggerCaseInsensitiveFallback = /\b(WHEN|WHILE|IF|WHERE)\b([\s\S]+?),\s*the\s+([a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,4}?)\s+(shall\s+not|shall)\b([\s\S]*)$/i;
-  const unconditionalRegex = /\bTHE\s+((?:(?!\bTHE\b|\bSHALL\b)[A-Z0-9_-]+)(?:\s+(?!\bTHE\b|\bSHALL\b)[A-Z0-9_-]+){0,5})\s+(SHALL\s+NOT|SHALL)\b([\s\S]*)$/;
+  const explicitClauseRegex = /^(?:-\s+|\*\s+|\d+\.\s+)?`?(REQ-[A-Z0-9-]+)`?\s*:\s*(.*)$/i;
+  const implicitEarsLineRegex = /^(?:-\s+|\*\s+|\d+\.\s+)?((?:WHEN|WHILE|IF|WHERE|THE)\b[\s\S]*\bSHALL\b[\s\S]*)$/i;
+  let inlineCounter = 0;
 
   for (let idx = 0; idx < lines.length; idx++) {
     const rawLine = lines[idx].trim();
-    const match = clauseRegex.exec(rawLine);
-    if (!match) continue;
-    const reqId = match[1].toUpperCase();
-    const statement = match[2].trim();
-    const ears = earsTriggerRegex.exec(statement) || earsTriggerCaseInsensitiveFallback.exec(statement);
-    const uncond = !ears ? unconditionalRegex.exec(statement) : null;
+    if (!rawLine || rawLine.startsWith('#')) continue;
 
-    clauses.push({
+    let reqId = null;
+    let statement = null;
+    const explicitMatch = explicitClauseRegex.exec(rawLine);
+    if (explicitMatch) {
+      reqId = explicitMatch[1].toUpperCase();
+      statement = explicitMatch[2].trim();
+    } else {
+      const implicitMatch = implicitEarsLineRegex.exec(rawLine);
+      if (implicitMatch) {
+        inlineCounter += 1;
+        reqId = `REQ-INLINE-${String(inlineCounter).padStart(2, '0')}`;
+        statement = implicitMatch[1].trim();
+      }
+    }
+    if (!reqId || !statement) continue;
+
+    const parts = splitEarsStatementQuoteSafe(statement);
+    const clauseObj = {
       id: reqId,
       line: idx + 1,
-      trigger: ears ? ears[1].toUpperCase() : 'UNCONDITIONAL',
-      condition: ears ? ears[2].replace(/^[\s,]+|[\s,]+$/g, '').replace(/\bTHEN$/i, '').trim() : '',
-      subject: ears ? ears[3].trim().toUpperCase() : (uncond ? uncond[1].trim().toUpperCase() : 'SYSTEM'),
-      modality: ears
-        ? ears[4].toUpperCase().replace(/\s+/g, '_')
-        : (uncond ? uncond[2].toUpperCase().replace(/\s+/g, '_') : 'SHALL'),
-      action: ears ? ears[5].trim() : (uncond ? uncond[3].trim() : statement),
+      trigger: parts.trigger,
+      condition: parts.condition,
+      subject: parts.subject,
+      modality: parts.modality,
+      action: parts.action,
       raw: statement
-    });
+    };
+    clauseObj.ast = compileEarsClauseToAst(clauseObj);
+    clauses.push(clauseObj);
   }
   return clauses;
 }
 
 export function evaluateInlineEarsClauses(clauses, samplePayload = {}) {
-  const serialized = JSON.stringify(samplePayload ?? {});
-  return clauses.map((clause) => {
-    const textLower = `${clause.condition} ${clause.action}`.toLowerCase();
-    let pass = true;
-    let detail = 'Satisfied against test payload.';
-
-    if (clause.modality === 'SHALL_NOT') {
-      if (textLower.includes('wildcard') || textLower.includes('"*"')) {
-        const hasStar = /:\s*"[^"]*\*[^"]*"/i.test(serialized);
-        if (hasStar) {
-          pass = false;
-          detail = 'Payload contains forbidden "*" wildcard grant.';
-        }
-      }
-      if (pass && (textLower.includes('secret') || textLower.includes('token') || textLower.includes('credential') || textLower.includes('leak'))) {
-        if (/(AKIA_|sk_live_|ghp_|SECRET_ACCESS_KEY)/i.test(serialized)) {
-          pass = false;
-          detail = 'Payload exposes forbidden credential/token pattern.';
-        }
-      }
-      if (pass && textLower.includes('principalorgid')) {
-        const expected = samplePayload?.expectedOrgId;
-        const caller = samplePayload?.callerOrgId;
-        if (expected && caller && expected !== caller) {
-          pass = false;
-          detail = `Cross-org mismatch (${caller} !== ${expected}).`;
-        }
-      }
-    } else if (clause.modality === 'SHALL') {
-      if (textLower.includes('duplicate') || textLower.includes('eventid') || textLower.includes('at most once')) {
-        const events = Array.isArray(samplePayload?.events) ? samplePayload.events : [];
-        const ids = events.map((e) => e?.eventId).filter(Boolean);
-        if (new Set(ids).size !== ids.length) {
-          pass = false;
-          detail = 'Duplicate eventId detected in un-deduplicated payload batch.';
-        }
-      }
-      if (pass && (textLower.includes('integer') || textLower.includes('positive') || textLower.includes('amountcents > 0'))) {
-        const events = Array.isArray(samplePayload?.events) ? samplePayload.events : [];
-        const badAmt = events.some((e) => typeof e?.amountCents === 'number' && (!Number.isInteger(e.amountCents) || e.amountCents <= 0));
-        if (badAmt) {
-          pass = false;
-          detail = 'Non-integer or non-positive amountCents detected.';
-        }
-      }
-    }
-
-    return {
-      id: clause.id,
-      trigger: clause.trigger,
-      modality: clause.modality,
-      pass,
-      detail
-    };
-  });
+  return (clauses || []).map((clause) => evaluateCompiledClause(clause, samplePayload));
 }
 
 export function parseCorrectnessProperties(designMarkdownText) {
@@ -175,18 +203,36 @@ export function compileSpecDir(specDirPath) {
   const tasks = parseSpecTasks(tskRaw);
 
   const reqIdSet = new Set(requirements.map((r) => r.id));
-  const coveredSet = new Set();
+  const coveringPropsByReq = new Map();
   const unknownPropertyRefs = [];
   for (const prop of properties) {
     for (const reqId of prop.coveredRequirements) {
-      coveredSet.add(reqId);
+      const list = coveringPropsByReq.get(reqId) || [];
+      list.push(prop.id);
+      coveringPropsByReq.set(reqId, list);
       if (!reqIdSet.has(reqId)) {
         unknownPropertyRefs.push(`${prop.id}->${reqId}`);
       }
     }
   }
+
+  // Upgrade requirements covered by design.md Correctness Properties to PROPERTY_CONTRACT_BOUND when prose-scoped
+  for (const req of requirements) {
+    const boundProps = coveringPropsByReq.get(req.id) || [];
+    req.boundProperties = boundProps;
+    if (!req.ast.compiled && boundProps.length > 0) {
+      req.ast = {
+        compiled: true,
+        mode: 'PROPERTY_CONTRACT_BOUND',
+        boundProperties: boundProps,
+        conditionAst: null,
+        actionAst: null
+      };
+    }
+  }
+
   const unlinkedRequirements = requirements
-    .filter((r) => !coveredSet.has(r.id))
+    .filter((r) => !coveringPropsByReq.has(r.id))
     .map((r) => r.id);
 
   const canonicalDigestInput = JSON.stringify({

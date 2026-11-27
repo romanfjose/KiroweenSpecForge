@@ -2,7 +2,7 @@
 // Realistic "Fast Async Optimization" Drifted Mutant for App #2 (Webhook Ossuary)
 
 export function reconcileWebhooksVibeMutant(input) {
-  const feeBps = Number(input?.feeBps || 290);
+  const feeBps = Number(input?.feeBps ?? 290);
   const events = Array.isArray(input?.events) ? input.events : [];
 
   let grossCapturedCents = 0;

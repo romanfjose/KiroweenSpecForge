@@ -18,8 +18,13 @@
         </div>
       </div>
       <div class="header-right">
+        <nav class="surface-switcher" aria-label="Skeleton Crew Live Applications">
+          <a class="surface-pill is-current" href="/" aria-current="page">🎃 Master Cockpit</a>
+          <a class="surface-pill" href="/apps/iam-necromancer" id="link-standalone-iam">🛡️ App #1 Studio</a>
+          <a class="surface-pill" href="/apps/webhook-ossuary" id="link-standalone-ledger">💳 App #2 Ledger</a>
+        </nav>
         <span class="spec-sha-pill" id="workspace-sha-pill">5 Kiro Specs · 19 EARS · 18 PBT</span>
-        <button type="button" class="btn btn-secondary" id="btn-theme-toggle" title="Switch between Warm Sandstone and Obsidian Spectral Dark">🌙 Dark Theme</button>
+        <button type="button" class="btn btn-secondary" id="btn-theme-toggle" aria-pressed="false" title="Switch between Warm Sandstone and Obsidian Spectral Dark">🌙 Dark Theme</button>
         <span class="status-pill status-honest" id="runtime-status-badge">DETERMINISTIC ENGINE · LOCAL VERIFIED</span>
       </div>
     </header>
@@ -27,10 +32,10 @@
     <!-- LOCKED SINGLE-ROW CONTROL & NAVIGATION BAR (<45px Fitts's Law Travel, >=36px Labeled Targets, 0 Wrap) -->
     <nav class="control-bar" aria-label="Application Selector and Primary Controls">
       <div class="app-selector-group" role="group" aria-label="Skeleton Crew Target Applications">
-        <button type="button" class="btn btn-bone is-active" id="btn-select-iam" data-app-id="iam-necromancer">
+        <button type="button" class="btn btn-bone is-active" id="btn-select-iam" aria-pressed="true" data-app-id="iam-necromancer">
           🛡️ App #1: IAM Necromancer
         </button>
-        <button type="button" class="btn btn-bone" id="btn-select-ledger" data-app-id="webhook-ossuary">
+        <button type="button" class="btn btn-bone" id="btn-select-ledger" aria-pressed="false" data-app-id="webhook-ossuary">
           💳 App #2: Webhook Ossuary
         </button>
       </div>
@@ -184,14 +189,14 @@
 
           <div class="panel-card">
             <div class="panel-head-inline">
-              <h2>Live EARS Compiler &amp; Rule Executor</h2>
-              <button type="button" class="btn btn-primary" id="btn-compile-inline">⚙️ Compile &amp; Execute EARS</button>
+              <h2>Live EARS-to-AST Compiler &amp; Boundary Fuzzer</h2>
+              <button type="button" class="btn btn-primary" id="btn-compile-inline">⚙️ Compile AST &amp; Fuzz-Shrink</button>
             </div>
-            <label class="field-label" for="ears-editor">1. Write Kiro EARS clauses (<code>WHEN / WHILE / IF ... THE SYSTEM SHALL [NOT] ...</code>):</label>
-            <textarea id="ears-editor" class="code-textarea" rows="3">- REQ-CUSTOM-01: WHEN an admin edits the policy, THE IAM POLICY EVALUATOR SHALL NOT allow wildcard "*" grants.
-- REQ-CUSTOM-02: WHILE emitting logs, THE SYSTEM SHALL NOT leak secret credentials.</textarea>
-            <label class="field-label" for="ears-sample-json">2. Candidate JSON Payload Evaluated Against Compiled EARS Clauses:</label>
-            <textarea id="ears-sample-json" class="code-textarea" rows="2">{"Effect":"Allow","Action":"*","debug":"AKIA_LIVE_DEMO_TOKEN"}</textarea>
+            <label class="field-label" for="ears-editor">1. Write Formal EARS Clauses (with or without <code>REQ-ID:</code> — <code>WHEN &lt;expr&gt; THE &lt;sys&gt; SHALL [NOT] &lt;expr&gt;</code>):</label>
+            <textarea id="ears-editor" class="code-textarea" rows="3">- REQ-JUDGE-01: WHEN request.wireUsd > 5000 AND request.mfaVerified == false THE WIRE GATEWAY SHALL NOT allow output.status == "APPROVED"
+- REQ-JUDGE-02: WHEN order.tier in ["enterprise", "gov"] THE BILLING ENGINE SHALL enforce output.discountBps <= 1500 AND output.auditLogged == true</textarea>
+            <label class="field-label" for="ears-sample-json">2. Candidate JSON Evaluated Against Compiled AST (+ 80-Run Auto-Shrunk Counterexample):</label>
+            <textarea id="ears-sample-json" class="code-textarea" rows="2">{"request":{"wireUsd":25000,"mfaVerified":false},"order":{"tier":"enterprise"},"output":{"status":"APPROVED","discountBps":4000,"auditLogged":false}}</textarea>
             <pre class="terminal-box" id="inline-ir-output"></pre>
           </div>
         </div>

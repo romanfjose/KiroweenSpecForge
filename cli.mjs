@@ -62,9 +62,11 @@ async function main() {
       seed,
       runsPerProperty
     }));
-    const receiptsValid = races.every((r) => verifyAttestationReceipt(r.receipt).valid);
-    const canaryLeaks = races.reduce((s, r) => s + r.guardedLane.canary.interceptedTokens.length, 0);
-    const allGuardedPassed = races.every((r) => r.guardedLane.passedProperties === r.guardedLane.totalProperties);
+    const receiptsValid = races.every((r) => verifyAttestationReceipt(r.receipt, { requireSpecLock: true }).valid);
+    const canaryLeaks = races.reduce((s, r) => s + r.guardedLane.canary.interceptedTokens.length + r.guardedLane.canary.sinkholeBlocks, 0);
+    const allGuardedPassed = races.every(
+      (r) => r.guardedLane.ok && !r.guardedLane.canary.breached && r.guardedLane.passedProperties === r.guardedLane.totalProperties
+    );
     const allSpecBindingsValid =
       specManifest.unlinkedRequirements.length === 0 &&
       specManifest.unknownPropertyRefs.length === 0 &&
@@ -166,7 +168,15 @@ async function main() {
       try {
         stdinText = fs.readFileSync(0, 'utf8');
       } catch (err) {
-        stdinText = `stdin_read_note:${err.code || err.message}`;
+        console.log(JSON.stringify({
+          allowed: false,
+          blocked: true,
+          verdict: 'HOOK_BLOCKED',
+          ruleId: 'STDIN_READ_FAILURE',
+          reason: `Fail-closed on unreadable hook stdin (${err.code || err.message}).`
+        }));
+        process.exitCode = 2;
+        return;
       }
     }
     const verdict = evaluatePreToolHookGuard(payloadArg || envPayload || stdinText);

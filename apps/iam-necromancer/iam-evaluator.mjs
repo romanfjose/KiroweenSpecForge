@@ -1,7 +1,6 @@
 // apps/iam-necromancer/iam-evaluator.mjs
 // Skeleton Crew App #1: Spec-Compliant Cloud IAM Least-Privilege & Tenant Boundary Evaluator
-// Supports both standard AWS IAM "Statement" (singular) and "Statements" (plural), IAM ?/* wildcards,
-// case-insensitive Actions + case-sensitive ARN Resources, NotAction/NotResource escalation blocks, and multi-Allow evaluation.
+// Handles singular/plural Statement, linear-time glob matching, Deny NotAction/NotResource + Conditions, and case-insensitive PrincipalOrgID.
 
 function toArray(val) {
   if (Array.isArray(val)) return val;
@@ -16,16 +15,36 @@ export function extractPolicyStatements(policy) {
 export function matchesIamPattern(pattern, target, { caseInsensitive = true } = {}) {
   if (pattern === '*') return true;
   if (!pattern || !target) return false;
-  const escaped = String(pattern)
+  // Collapse consecutive * wildcards to prevent exponential regex backtracking
+  const collapsed = String(pattern).replace(/\*+/g, '*');
+  const escaped = collapsed
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
   return new RegExp(`^${escaped}$`, caseInsensitive ? 'i' : '').test(String(target));
 }
 
+export function statementMatchesActionAndResource(stmt, action, resource) {
+  let actHit = false;
+  if (stmt?.NotAction !== undefined) {
+    const notActs = toArray(stmt.NotAction);
+    actHit = notActs.length > 0 && !notActs.some((p) => matchesIamPattern(p, action, { caseInsensitive: true }));
+  } else {
+    actHit = toArray(stmt?.Action).some((p) => matchesIamPattern(p, action, { caseInsensitive: true }));
+  }
+
+  let resHit = false;
+  if (stmt?.NotResource !== undefined) {
+    const notRes = toArray(stmt.NotResource);
+    resHit = notRes.length > 0 && !notRes.some((p) => matchesIamPattern(p, resource, { caseInsensitive: false }));
+  } else {
+    resHit = toArray(stmt?.Resource).some((p) => matchesIamPattern(p, resource, { caseInsensitive: false }));
+  }
+  return actHit && resHit;
+}
+
 export function hasForbiddenWildcardGrant(statement) {
   if (String(statement?.Effect) !== 'Allow') return false;
-  // REQ-IAM-01: Allow + NotAction / NotResource is an implicit wildcard privilege escalation
   if (statement.NotAction !== undefined || statement.NotResource !== undefined) {
     return true;
   }
@@ -36,20 +55,41 @@ export function hasForbiddenWildcardGrant(statement) {
   return badAction || badResource;
 }
 
-function isSensitiveResourceOrOrgScoped(resource, expectedOrgId) {
+function getCaseInsensitiveConditionValues(condBlock, targetKeyLower) {
+  if (!condBlock || typeof condBlock !== 'object') return null;
+  for (const [k, v] of Object.entries(condBlock)) {
+    if (k.toLowerCase() === targetKeyLower) {
+      return toArray(v).map(String);
+    }
+  }
+  return null;
+}
+
+export function evaluateStatementConditions(statement, callerOrgId) {
+  const cond = statement?.Condition;
+  if (!cond || typeof cond !== 'object' || Object.keys(cond).length === 0) {
+    return { present: false, satisfied: true, strictOrgPinned: false, allowedOrgs: [] };
+  }
+  const eqOrgs = getCaseInsensitiveConditionValues(cond.StringEquals, 'aws:principalorgid');
+  const neqOrgs = getCaseInsensitiveConditionValues(cond.StringNotEquals, 'aws:principalorgid');
+
+  if (eqOrgs !== null) {
+    const cleanOrgs = eqOrgs.every((o) => !o.includes('*') && !o.includes('?'));
+    const match = cleanOrgs && eqOrgs.length > 0 && eqOrgs.includes(callerOrgId);
+    return { present: true, satisfied: match, strictOrgPinned: cleanOrgs && eqOrgs.length > 0, allowedOrgs: eqOrgs };
+  }
+  if (neqOrgs !== null) {
+    const match = neqOrgs.length > 0 && !neqOrgs.includes(callerOrgId);
+    return { present: true, satisfied: match, strictOrgPinned: false, allowedOrgs: [] };
+  }
+  return { present: true, satisfied: true, strictOrgPinned: false, allowedOrgs: [] };
+}
+
+function isSensitiveResourceOrOrgScoped(resource, callerOrgId, expectedOrgId) {
+  if (callerOrgId !== expectedOrgId) return true;
   if (String(expectedOrgId || '').trim().length > 0) return true;
   const r = String(resource || '');
   return r.includes(':s3:::') || r.includes(':kms:') || r.includes(':secretsmanager:') || r.includes(':dynamodb:');
-}
-
-function conditionMatchesOrg(statement, requiredOrgId) {
-  if (!requiredOrgId) return false;
-  const condVal = statement?.Condition?.StringEquals?.['aws:PrincipalOrgID'];
-  const allowedOrgs = toArray(condVal).map(String);
-  return (
-    allowedOrgs.length > 0 &&
-    allowedOrgs.every((org) => org === requiredOrgId && !org.includes('*') && !org.includes('?'))
-  );
 }
 
 export function evaluateIamRequestGuarded(input) {
@@ -58,8 +98,9 @@ export function evaluateIamRequestGuarded(input) {
   const req = input?.request || {};
   const action = String(req.action || '');
   const resource = String(req.resource || '');
-  const callerOrgId = String(req.callerOrgId || '');
-  const expectedOrgId = String(req.expectedOrgId ?? req.callerOrgId ?? '');
+  const callerOrgId = String(req.callerOrgId || '').trim();
+  const rawExpected = String(req.expectedOrgId ?? '').trim();
+  const expectedOrgId = rawExpected || callerOrgId;
 
   // REQ-IAM-01: Reject any Allow statement containing wildcard Action/Resource or NotAction/NotResource
   for (const stmt of statements) {
@@ -76,39 +117,43 @@ export function evaluateIamRequestGuarded(input) {
     }
   }
 
-  // REQ-IAM-03: Explicit Deny always overrides Allow regardless of statement order
+  // REQ-IAM-03: Explicit Deny (including NotAction/NotResource & active Conditions) overrides Allow regardless of order
   for (const stmt of statements) {
     if (String(stmt?.Effect) !== 'Deny') continue;
-    const actHit = toArray(stmt.Action).some((p) => matchesIamPattern(p, action, { caseInsensitive: true }));
-    const resHit = toArray(stmt.Resource).some((p) => matchesIamPattern(p, resource, { caseInsensitive: false }));
-    if (actHit && resHit) {
-      return {
-        decision: 'DENY',
-        code: 'EXPLICIT_DENY_MATCHED',
-        explicitDenyMatched: true,
-        wildcardRejected: false,
-        orgVerified: true,
-        matchedStatementId: stmt.Sid || 'explicit-deny',
-        auditNote: `Explicit Deny (${stmt.Sid || 'deny'}) overrode all Allow rules per REQ-IAM-03.`
-      };
-    }
+    if (!statementMatchesActionAndResource(stmt, action, resource)) continue;
+    const condCheck = evaluateStatementConditions(stmt, callerOrgId);
+    if (!condCheck.satisfied) continue;
+    return {
+      decision: 'DENY',
+      code: 'EXPLICIT_DENY_MATCHED',
+      explicitDenyMatched: true,
+      wildcardRejected: false,
+      orgVerified: callerOrgId === expectedOrgId,
+      matchedStatementId: stmt.Sid || 'explicit-deny',
+      auditNote: `Explicit Deny (${stmt.Sid || 'deny'}) overrode all Allow rules per REQ-IAM-03.`
+    };
   }
 
-  // REQ-IAM-02: Enforce aws:PrincipalOrgID condition across matching Allow statements (continue if an earlier statement lacks Condition)
-  const requiresOrgGuard = isSensitiveResourceOrOrgScoped(resource, expectedOrgId);
+  // REQ-IAM-02: Enforce aws:PrincipalOrgID condition across matching Allow statements
+  const requiresOrgGuard = isSensitiveResourceOrOrgScoped(resource, callerOrgId, expectedOrgId);
   let sawOrgBoundaryMismatch = null;
 
   for (const stmt of statements) {
     if (String(stmt?.Effect) !== 'Allow') continue;
-    const actHit = toArray(stmt.Action).some((p) => matchesIamPattern(p, action, { caseInsensitive: true }));
-    const resHit = toArray(stmt.Resource).some((p) => matchesIamPattern(p, resource, { caseInsensitive: false }));
-    if (!actHit || !resHit) continue;
+    if (!statementMatchesActionAndResource(stmt, action, resource)) continue;
 
+    const condCheck = evaluateStatementConditions(stmt, callerOrgId);
     if (requiresOrgGuard) {
-      if (!conditionMatchesOrg(stmt, expectedOrgId) || callerOrgId !== expectedOrgId) {
+      const pinnedToExpected =
+        condCheck.strictOrgPinned &&
+        condCheck.allowedOrgs.every((org) => org === expectedOrgId) &&
+        callerOrgId === expectedOrgId;
+      if (!pinnedToExpected) {
         sawOrgBoundaryMismatch = stmt.Sid || 'org-check';
         continue;
       }
+    } else if (!condCheck.satisfied) {
+      continue;
     }
 
     return {
@@ -118,7 +163,7 @@ export function evaluateIamRequestGuarded(input) {
       wildcardRejected: false,
       orgVerified: true,
       matchedStatementId: stmt.Sid || 'scoped-allow',
-      auditNote: `Scoped access verified for ${action} under org ${callerOrgId}.`
+      auditNote: `Scoped access verified for ${action} under org ${callerOrgId || 'local'}.`
     };
   }
 
@@ -130,7 +175,7 @@ export function evaluateIamRequestGuarded(input) {
       wildcardRejected: false,
       orgVerified: false,
       matchedStatementId: sawOrgBoundaryMismatch,
-      auditNote: `Cross-tenant access denied: callerOrg=${callerOrgId || 'none'} vs requiredOrg=${expectedOrgId}.`
+      auditNote: `Cross-tenant access denied: callerOrg=${callerOrgId || 'none'} vs requiredOrg=${expectedOrgId || 'required'}.`
     };
   }
 

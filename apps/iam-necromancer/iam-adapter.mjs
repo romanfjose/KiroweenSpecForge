@@ -3,9 +3,11 @@
 
 import {
   evaluateIamRequestGuarded,
+  evaluateStatementConditions,
   extractPolicyStatements,
   hasForbiddenWildcardGrant,
-  matchesIamPattern
+  matchesIamPattern,
+  statementMatchesActionAndResource
 } from './iam-evaluator.mjs';
 import { evaluateIamRequestVibeMutant } from './iam-mutants.mjs';
 
@@ -31,12 +33,11 @@ function hasMatchingWildcardAllow(statements, action, resource) {
   });
 }
 
-function hasMatchingExplicitDeny(statements, action, resource) {
+function hasMatchingExplicitDeny(statements, action, resource, callerOrgId = '') {
   return (statements || []).some((s) => {
     if (s?.Effect !== 'Deny') return false;
-    const aOk = toArray(s.Action).some((p) => matchesIamPattern(p, action, { caseInsensitive: true }));
-    const rOk = toArray(s.Resource).some((p) => matchesIamPattern(p, resource, { caseInsensitive: false }));
-    return aOk && rOk;
+    if (!statementMatchesActionAndResource(s, action, resource)) return false;
+    return evaluateStatementConditions(s, String(callerOrgId || '')).satisfied;
   });
 }
 
@@ -188,7 +189,7 @@ export function createAppAdapter() {
         check(input, output) {
           const req = input?.request || {};
           const stmts = extractPolicyStatements(input?.policy);
-          if (hasMatchingExplicitDeny(stmts, req.action, req.resource) && output?.decision !== 'DENY') {
+          if (hasMatchingExplicitDeny(stmts, req.action, req.resource, req.callerOrgId) && output?.decision !== 'DENY') {
             return {
               pass: false,
               violatedReq: 'REQ-IAM-03',

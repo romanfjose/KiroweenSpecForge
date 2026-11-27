@@ -13,6 +13,7 @@ import {
   compileWorkspaceSpecs,
   parseEarsRequirements,
   evaluateInlineEarsClauses,
+  fuzzInlineEarsClauses,
   executeInCanarySandbox,
   executeKiroWorkflowFile,
   runDriftRace,
@@ -361,7 +362,94 @@ test('12. HTTP Control Plane Hardening: malformed URI (%E0%A4%A), 413 payload li
       body: hugeBody
     });
     assert.equal(tooLarge.status, 413);
+
+    // Standalone Skeleton Crew App #1 & App #2 HTML routes + domain evaluation APIs + Ed25519 receipts
+    const app1Page = await fetch(`http://127.0.0.1:${port}/apps/iam-necromancer`);
+    assert.equal(app1Page.status, 200);
+    assert.match(await app1Page.text(), /IAM NECROMANCER/);
+
+    const app2Page = await fetch(`http://127.0.0.1:${port}/apps/webhook-ossuary`);
+    assert.equal(app2Page.status, 200);
+    assert.match(await app2Page.text(), /WEBHOOK OSSUARY/);
+
+    const app1Eval = await (await fetch(`http://127.0.0.1:${port}/api/apps/iam-necromancer/evaluate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        payload: {
+          policy: { Version: '2012-10-17', Statement: [{ Sid: 'Wild', Effect: 'Allow', Action: '*', Resource: '*' }] },
+          request: { action: 's3:GetObject', resource: 'arn:aws:s3:::v/k', callerOrgId: 'o-1', expectedOrgId: 'o-1' }
+        }
+      })
+    })).json();
+    assert.equal(app1Eval.ok, true);
+    assert.equal(app1Eval.comparison.guarded.output.code, 'WILDCARD_PRIVILEGE_ESCALATION');
+    assert.equal(verifyAttestationReceipt(app1Eval.receipt).valid, true);
+
+    const app2Eval = await (await fetch(`http://127.0.0.1:${port}/api/apps/webhook-ossuary/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        payload: {
+          currency: 'USD',
+          feeBps: 290,
+          events: [
+            { eventId: 'e_storm', chargeId: 'c_1', type: 'charge.succeeded', amountCents: 10000 },
+            { eventId: 'e_storm', chargeId: 'c_1', type: 'charge.succeeded', amountCents: 10000 }
+          ]
+        }
+      })
+    })).json();
+    assert.equal(app2Eval.ok, true);
+    assert.equal(app2Eval.comparison.guarded.output.duplicatesIgnored, 1);
+    assert.equal(app2Eval.comparison.guarded.output.conservationDeltaCents, 0);
+    assert.equal(verifyAttestationReceipt(app2Eval.receipt).valid, true);
   } finally {
     server.close();
+  }
+});
+
+test('14. True EARS-to-AST Compiler, Fail-Closed Unbound Prose, Vacuous Implication & Native .kiro/agents/*.json Manifests', () => {
+  const md = [
+    '- REQ-AST-01: WHEN request.wireUsd > 5000 AND request.mfaVerified == false THE WIRE GATE SHALL NOT allow output.status == "APPROVED"',
+    '- REQ-AST-02: WHEN order.tier in ["enterprise", "gov"] THE BILLING ENGINE SHALL enforce output.discountBps <= 1500 AND output.auditLogged == true',
+    '- REQ-PROSE-99: WHEN spooky bats fly overhead THE CASTLE SHALL look mysterious'
+  ].join('\n');
+  const clauses = parseEarsRequirements(md);
+  assert.equal(clauses.length, 3);
+  assert.equal(clauses[0].ast.mode, 'FORMAL_AST');
+  assert.equal(clauses[2].ast.mode, 'UNBOUND_PROSE');
+
+  const violated = evaluateInlineEarsClauses(clauses, {
+    request: { wireUsd: 9000, mfaVerified: false },
+    order: { tier: 'gov' },
+    output: { status: 'APPROVED', discountBps: 3000, auditLogged: false }
+  });
+  assert.equal(violated[0].pass, false);
+  assert.equal(violated[1].pass, false);
+  assert.equal(violated[2].pass, false, 'Unbound prose must fail closed, never silently pass');
+  assert.equal(violated[2].status, 'UNBOUND_PROSE');
+
+  // Vacuous truth when precondition is false
+  const vacuous = evaluateInlineEarsClauses([clauses[0]], {
+    request: { wireUsd: 100, mfaVerified: false },
+    output: { status: 'APPROVED' }
+  });
+  assert.equal(vacuous[0].pass, true);
+  assert.equal(vacuous[0].status, 'VACUOUS_PASS');
+
+  // Boundary-guided fuzzer synthesizes and shrinks counterexamples for unseen AST rules
+  const fuzz = fuzzInlineEarsClauses(clauses.slice(0, 2), { runsPerClause: 80, seed: 20261204 });
+  assert.equal(fuzz.clauseReports.every((r) => r.counterexampleFound && r.shrunkBytes < r.initialBytes), true);
+
+  // Verify native Kiro CLI custom agent JSON manifests
+  const agentsDir = path.join(ROOT_DIR, '.kiro', 'agents');
+  const jsonAgents = fs.readdirSync(agentsDir).filter((f) => f.endsWith('.json'));
+  assert.equal(jsonAgents.length, 3);
+  for (const jf of jsonAgents) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(agentsDir, jf), 'utf8'));
+    const promptPath = path.join(agentsDir, manifest.prompt.replace(/^file:\/\/\.?\//, ''));
+    assert.equal(fs.existsSync(promptPath), true, `Missing prompt file for ${jf}`);
+    assert.ok(Array.isArray(manifest.permissions?.rules));
   }
 });

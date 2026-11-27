@@ -1,0 +1,53 @@
+{
+  "name": "patch-surgeon-agent",
+  "description": "Repairs Zombie Spec Drift inside apps/** from shrunk counterexamples without weakening .kiro/specs/**, then signs Ed25519 Spec-Lock receipts.",
+  "prompt": "file://./prompts/patch-surgeon-agent.md",
+  "tools": [
+    "read",
+    "write",
+    "shell",
+    "@specforge"
+  ],
+  "mcpServers": {
+    "specforge": {
+      "command": "node",
+      "args": ["mcp-server/index.mjs"]
+    }
+  },
+  "resources": [
+    "file://.kiro/steering/*.md"
+  ],
+  "permissions": {
+    "rules": [
+      {
+        "capability": "fs_read",
+        "effect": "allow"
+      },
+      {
+        "capability": "mcp",
+        "match": ["specforge/*"],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": ["apps/**", "public/apps/**"],
+        "effect": "allow"
+      },
+      {
+        "capability": "fs_write",
+        "match": [".kiro/specs/**", "packages/specforge-core/**"],
+        "effect": "deny"
+      },
+      {
+        "capability": "shell",
+        "match": ["node cli.mjs *", "npm test*"],
+        "effect": "allow"
+      },
+      {
+        "capability": "shell",
+        "match": ["git push*", "gh *", "npm publish*"],
+        "effect": "deny"
+      }
+    ]
+  }
+}

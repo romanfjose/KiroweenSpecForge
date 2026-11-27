@@ -4,12 +4,20 @@
 export {
   parseEarsRequirements,
   evaluateInlineEarsClauses,
+  fuzzInlineEarsClauses,
   parseCorrectnessProperties,
   parseSpecTasks,
   compileSpecDir,
   validateAdapterAgainstSpecIr,
   compileWorkspaceSpecs
 } from './src/ears-compiler.mjs';
+
+export {
+  parseFormalPredicateAst,
+  compileEarsClauseToAst,
+  evaluateAstNode,
+  evaluateCompiledClause
+} from './src/ears-ast-engine.mjs';
 
 export {
   createMulberry32,

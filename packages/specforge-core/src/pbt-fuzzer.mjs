@@ -1,5 +1,5 @@
 // packages/specforge-core/src/pbt-fuzzer.mjs
-// Seeded Deterministic Property-Based Testing (PBT) Runner & Counterexample Shrinker
+// Seeded Deterministic Property-Based Testing (PBT) Runner & Crash-Safe Counterexample Shrinker
 
 export function createMulberry32(seed = 20261204) {
   const parsedSeed = Number(seed);
@@ -31,14 +31,27 @@ export function measureInputComplexity(value) {
   return Buffer.byteLength(JSON.stringify(value ?? null), 'utf8');
 }
 
+function safeCallPredicate(predicate, input, fallbackReq = 'UNKNOWN') {
+  try {
+    return predicate(structuredClone(input));
+  } catch (err) {
+    return {
+      pass: false,
+      reason: `RUNTIME_CRASH: ${err.message}`,
+      violatedReq: fallbackReq
+    };
+  }
+}
+
 export function shrinkCounterexample({
   failingInput,
   shrinkCandidates,
   predicate,
+  initialFailure = null,
   maxShrinkRounds = 48
 }) {
-  let current = failingInput;
-  let currentFailure = predicate(current);
+  let current = structuredClone(failingInput);
+  let currentFailure = initialFailure || safeCallPredicate(predicate, current);
   let currentComplexity = measureInputComplexity(current);
   const initialComplexity = currentComplexity;
   let shrinkSteps = 0;
@@ -61,14 +74,9 @@ export function shrinkCounterexample({
     for (const candidate of candidates) {
       const candidateComplexity = measureInputComplexity(candidate);
       if (candidateComplexity >= currentComplexity) continue;
-      let check;
-      try {
-        check = predicate(candidate);
-      } catch (err) {
-        check = { pass: false, reason: `UNCAUGHT_EXCEPTION: ${err.message}`, violatedReq: currentFailure?.violatedReq || 'UNKNOWN' };
-      }
+      const check = safeCallPredicate(predicate, candidate, currentFailure?.violatedReq || 'UNKNOWN');
       if (check && check.pass === false) {
-        current = candidate;
+        current = structuredClone(candidate);
         currentFailure = check;
         currentComplexity = candidateComplexity;
         shrinkSteps++;
@@ -117,12 +125,16 @@ export function runPropertyFuzzer({
   for (let pIdx = 0; pIdx < properties.length; pIdx++) {
     const prop = properties[pIdx];
     const rng = createMulberry32((safeSeed + (pIdx + 1) * 7919) >>> 0);
+    const defaultReq = prop.coveredRequirements?.[0] || 'REQ-UNKNOWN';
     let firstFailure = null;
     let runsExecuted = 0;
 
     const testCandidate = (candidate) => {
       const beforeSnap = typeof captureTelemetryDelta === 'function' ? captureTelemetryDelta() : null;
-      const output = evaluateHandler(candidate);
+      const output = evaluateHandler(structuredClone(candidate));
+      if (output && typeof output.then === 'function') {
+        throw new Error('PBT_ASYNC_HANDLER_UNSUPPORTED: Synchronous deterministic handler required');
+      }
       const afterSnap = typeof captureTelemetryDelta === 'function' ? captureTelemetryDelta(beforeSnap) : { logs: [], sinkhole: [] };
       return prop.check(candidate, output, afterSnap);
     };
@@ -130,26 +142,18 @@ export function runPropertyFuzzer({
     for (let runIdx = 0; runIdx < safeRuns; runIdx++) {
       runsExecuted++;
       totalRuns++;
-      const sample = generateInput(rng, runIdx, prop.id);
-      let verdict;
-      try {
-        verdict = testCandidate(sample);
-      } catch (err) {
-        verdict = {
-          pass: false,
-          reason: `RUNTIME_CRASH: ${err.message}`,
-          violatedReq: prop.coveredRequirements?.[0] || 'REQ-UNKNOWN'
-        };
-      }
+      const sample = structuredClone(generateInput(rng, runIdx, prop.id));
+      const verdict = safeCallPredicate(testCandidate, sample, defaultReq);
       if (!verdict || verdict.pass === false) {
         const shrunk = shrinkCounterexample({
           failingInput: sample,
           shrinkCandidates: shrinkInput,
-          predicate: testCandidate
+          predicate: testCandidate,
+          initialFailure: verdict
         });
         firstFailure = {
           failedOnRun: runIdx + 1,
-          violatedReq: shrunk.failure?.violatedReq || prop.coveredRequirements?.[0] || 'REQ-UNKNOWN',
+          violatedReq: shrunk.failure?.violatedReq || defaultReq,
           reason: shrunk.failure?.reason || 'Property falsified',
           impactSummary: shrunk.failure?.impactSummary || shrunk.failure?.reason || 'Invariant breached',
           initialComplexityBytes: shrunk.initialComplexity,

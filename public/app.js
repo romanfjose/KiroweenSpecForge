@@ -100,13 +100,20 @@ function setView(viewName, focusTab = false) {
   }
 }
 
-function toggleTheme() {
-  state.theme = state.theme === 'warm' ? 'dark' : 'warm';
+function applyTheme(themeName) {
+  state.theme = themeName === 'dark' ? 'dark' : 'warm';
   document.documentElement.setAttribute('data-theme', state.theme);
   const btn = byId('btn-theme-toggle');
   if (btn) {
     btn.textContent = state.theme === 'warm' ? '🌙 Dark Theme' : '☀️ Warm Sandstone';
+    btn.setAttribute('aria-pressed', state.theme === 'dark' ? 'true' : 'false');
   }
+}
+
+function toggleTheme() {
+  const next = state.theme === 'warm' ? 'dark' : 'warm';
+  localStorage.setItem('specforge_theme', next);
+  applyTheme(next);
 }
 
 function syncCustomDomainSample() {
@@ -121,8 +128,17 @@ function renderActiveRace() {
   const appMeta = state.apps.find((a) => a.appId === state.activeAppId);
   if (!race) return;
 
-  byId('btn-select-iam')?.classList.toggle('is-active', state.activeAppId === 'iam-necromancer');
-  byId('btn-select-ledger')?.classList.toggle('is-active', state.activeAppId === 'webhook-ossuary');
+  const isIam = state.activeAppId === 'iam-necromancer';
+  const btnIam = byId('btn-select-iam');
+  const btnLed = byId('btn-select-ledger');
+  if (btnIam) {
+    btnIam.classList.toggle('is-active', isIam);
+    btnIam.setAttribute('aria-pressed', isIam ? 'true' : 'false');
+  }
+  if (btnLed) {
+    btnLed.classList.toggle('is-active', !isIam);
+    btnLed.setAttribute('aria-pressed', !isIam ? 'true' : 'false');
+  }
 
   const drift = race.unprotectedLane.primaryDrift;
   const canaryTokens = (race.unprotectedLane.canary.interceptedTokens || []).map((t) => t.tokenVal).join(', ');
@@ -267,13 +283,16 @@ async function runLiveDriftRace() {
       body: JSON.stringify({ appId: state.activeAppId, runsPerProperty: 250, seed: currentSeed })
     });
     const data = await res.json();
-    if (data.ok && data.race) {
-      state.races[state.activeAppId] = data.race;
-      if (data.patchAdvice) state.patchAdvices[state.activeAppId] = data.patchAdvice;
-      renderActiveRace();
+    if (!data.ok || !data.race) {
+      throw new Error(data.error || 'Race endpoint returned non-OK status');
     }
+    state.races[state.activeAppId] = data.race;
+    if (data.patchAdvice) state.patchAdvices[state.activeAppId] = data.patchAdvice;
+    renderActiveRace();
   } catch (err) {
     byId('what-happened-text').textContent = `Race execution error: ${err.message}`;
+    byId('chip-guarded-summary')?.classList.replace('v-chip-safe', 'v-chip-breach');
+    if (byId('chip-guarded-val')) byId('chip-guarded-val').textContent = 'RACE REQUEST ERROR';
   } finally {
     if (btn) btn.textContent = '▶ Fire 250-Run Race';
   }
@@ -419,9 +438,12 @@ async function testPreToolHook(commandText) {
 }
 
 async function bootstrap() {
+  applyTheme(localStorage.getItem('specforge_theme') || 'warm');
   const pathRoute = window.location.pathname.replace(/^\/+/, '');
   if (['race', 'specs', 'verify'].includes(pathRoute)) {
     setView(pathRoute);
+  } else if (pathRoute === 'tour') {
+    setView('race');
   } else if (pathRoute === 'mcp-workbench') {
     setView('mcp');
   }

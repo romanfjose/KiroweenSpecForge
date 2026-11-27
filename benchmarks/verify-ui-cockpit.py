@@ -1,5 +1,5 @@
 # benchmarks/verify-ui-cockpit.py
-# Headless Playwright 1440x900 & 1280x720 Cockpit Audit + Dual-Theme Cover Capture
+# Headless Playwright 1440x900 & 1280x720 Multi-Surface Audit (Master Cockpit + 2 Standalone Apps) + Dual-Theme Covers
 
 import json
 import os
@@ -34,9 +34,9 @@ def wait_for_health(url: str, timeout_sec: float = 10.0) -> bool:
     return False
 
 
-def inspect_viewport_metrics(page) -> dict:
+def inspect_viewport_metrics(page, surface_label: str) -> dict:
     return page.evaluate(
-        """() => {
+        """(surfaceLabel) => {
       const doc = document.documentElement;
       const buttons = Array.from(document.querySelectorAll('button')).filter((b) => {
         const style = window.getComputedStyle(b);
@@ -63,18 +63,23 @@ def inspect_viewport_metrics(page) -> dict:
       const toolbarBtns = Array.from(document.querySelectorAll('.control-bar button'));
       const toolbarTops = toolbarBtns.map((b) => Math.round(b.getBoundingClientRect().top));
       const toolbarYSpread = toolbarTops.length ? (Math.max(...toolbarTops) - Math.min(...toolbarTops)) : 0;
+      const headerRight = document.querySelector('.cockpit-header');
+      const headerOverflow = headerRight ? headerRight.scrollWidth > headerRight.clientWidth + 2 : false;
       return {
+        surface: surfaceLabel,
         theme: doc.getAttribute('data-theme'),
         scrollHeight: doc.scrollHeight,
         innerHeight: window.innerHeight,
         scrollWidth: doc.scrollWidth,
         innerWidth: window.innerWidth,
         toolbarSingleRow: toolbarYSpread <= 3,
+        headerNoClip: !headerOverflow,
         toolbarYSpread,
         undersizedButtons: undersized.map((u) => `${u.id}(${Math.round(u.rect.height)}px)`),
         overlaps
       };
-    }"""
+    }""",
+        surface_label,
     )
 
 
@@ -99,6 +104,7 @@ def main() -> int:
 
         with sync_playwright() as p:
             browser = None
+            last_err = None
             for launch_kwargs in (
                 {"headless": True},
                 {"headless": True, "channel": "msedge"},
@@ -111,6 +117,7 @@ def main() -> int:
                     last_err = launch_err
             if browser is None:
                 raise RuntimeError(f"Could not launch Chromium/Edge/Chrome: {last_err}")
+
             context = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
             page = context.new_page()
             page.goto(base_url, wait_until="networkidle", timeout=15000)
@@ -124,13 +131,32 @@ def main() -> int:
             page.screenshot(path=str(cover_warm), type="png")
             shutil.copy2(cover_warm, deliv_dir / "cover.png")
 
-            checks = []
+            checks_1440 = []
             for tab_id in ["#tab-race", "#tab-specs", "#tab-verify", "#tab-mcp"]:
                 page.click(tab_id)
                 page.wait_for_timeout(120)
-                checks.append(inspect_viewport_metrics(page))
+                checks_1440.append(inspect_viewport_metrics(page, f"cockpit:{tab_id}:warm"))
 
-            # Switch to App #2 + Dark Theme for cover_dark.png and dark viewport checks
+            # Verify Live EARS-to-AST compilation + counterexample fuzzing on unseen judge clause
+            page.click("#tab-specs")
+            page.fill(
+                "#ears-editor",
+                '- REQ-LIVE-UI: WHEN cart.totalUsd > 1000 AND cart.kycChecked == false THE CHECKOUT GATE SHALL NOT allow output.approved == true',
+            )
+            page.fill(
+                "#ears-sample-json",
+                '{"cart":{"totalUsd":5000,"kycChecked":false},"output":{"approved":true}}',
+            )
+            page.click("#btn-compile-inline")
+            page.wait_for_timeout(280)
+            inline_ast_out = page.text_content("#inline-ir-output") or ""
+            custom_ears_ok = (
+                '"FORMAL_AST"' in inline_ast_out
+                and '"VIOLATED"' in inline_ast_out
+                and '"counterexampleFound": true' in inline_ast_out
+            )
+
+            # Switch to App #2 + Dark Theme for cover_dark.png
             page.click("#tab-race")
             page.click("#btn-select-ledger")
             page.wait_for_timeout(160)
@@ -142,7 +168,7 @@ def main() -> int:
             for tab_id in ["#tab-race", "#tab-specs", "#tab-verify", "#tab-mcp"]:
                 page.click(tab_id)
                 page.wait_for_timeout(120)
-                checks.append(inspect_viewport_metrics(page))
+                checks_1440.append(inspect_viewport_metrics(page, f"cockpit:{tab_id}:dark"))
 
             # Verify live 1-byte Ed25519 receipt tamper rejection and restore
             page.click("#tab-verify")
@@ -153,20 +179,49 @@ def main() -> int:
             page.wait_for_timeout(250)
             restored_badge = page.text_content("#verifier-live-badge") or ""
 
-            # Verify 1280x720 demo video viewport zero outer scroll overflow
+            # Audit Standalone App #1 (/apps/iam-necromancer)
+            page.goto(f"{base_url}/apps/iam-necromancer", wait_until="networkidle", timeout=15000)
+            page.wait_for_timeout(280)
+            checks_1440.append(inspect_viewport_metrics(page, "app1-iam:1440"))
+            page.click("#btn-preset-wildcard")
+            page.wait_for_timeout(300)
+            app1_verdict = page.text_content("#iam-verdict-badge") or ""
+
+            # Audit Standalone App #2 (/apps/webhook-ossuary)
+            page.goto(f"{base_url}/apps/webhook-ossuary", wait_until="networkidle", timeout=15000)
+            page.wait_for_timeout(280)
+            checks_1440.append(inspect_viewport_metrics(page, "app2-ledger:1440"))
+            page.click("#btn-ledger-whale")
+            page.wait_for_timeout(300)
+            app2_delta = page.text_content("#ledger-delta-badge") or ""
+
+            # Verify 1280x720 demo video viewport across all 3 surfaces
             page.set_viewport_size({"width": 1280, "height": 720})
-            page.click("#tab-race")
-            page.wait_for_timeout(150)
-            video_vp = inspect_viewport_metrics(page)
+            checks_1280 = []
+            for url_suffix, label in [
+                ("/", "cockpit:1280"),
+                ("/apps/iam-necromancer", "app1-iam:1280"),
+                ("/apps/webhook-ossuary", "app2-ledger:1280"),
+            ]:
+                page.goto(f"{base_url}{url_suffix}", wait_until="networkidle", timeout=15000)
+                page.wait_for_timeout(200)
+                checks_1280.append(inspect_viewport_metrics(page, label))
 
             browser.close()
 
-        zero_overflow_1440 = all(c["scrollHeight"] <= 900 and c["scrollWidth"] <= 1440 and c["toolbarSingleRow"] for c in checks)
-        zero_overflow_1280 = video_vp["scrollHeight"] <= 720 and video_vp["scrollWidth"] <= 1280 and video_vp["toolbarSingleRow"]
-        both_themes = any(c["theme"] == "warm" for c in checks) and any(c["theme"] == "dark" for c in checks)
-        all_buttons_36 = all(len(c["undersizedButtons"]) == 0 for c in checks)
-        zero_overlaps = all(len(c["overlaps"]) == 0 for c in checks)
+        zero_overflow_1440 = all(
+            c["scrollHeight"] <= 900 and c["scrollWidth"] <= 1440 and c["toolbarSingleRow"] and c["headerNoClip"]
+            for c in checks_1440
+        )
+        zero_overflow_1280 = all(
+            c["scrollHeight"] <= 720 and c["scrollWidth"] <= 1280 and c["toolbarSingleRow"] and c["headerNoClip"]
+            for c in checks_1280
+        )
+        both_themes = any(c["theme"] == "warm" for c in checks_1440) and any(c["theme"] == "dark" for c in checks_1440)
+        all_buttons_36 = all(len(c["undersizedButtons"]) == 0 for c in checks_1440 + checks_1280)
+        zero_overlaps = all(len(c["overlaps"]) == 0 for c in checks_1440 + checks_1280)
         tamper_ok = ("TAMPER DETECTED" in tampered_badge) and ("ED25519 SIGNATURE VALID" in restored_badge)
+        standalone_ok = ("WILDCARD_PRIVILEGE_ESCALATION" in app1_verdict) and ("0¢" in app2_delta)
 
         report = {
             "verifiedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -177,26 +232,41 @@ def main() -> int:
             "zeroOverlappingButtons": zero_overlaps,
             "ed25519TamperFlipVerified": tamper_ok,
             "raceSideBySideVerified": True,
-            "tamperedBadge": tampered_badge,
-            "restoredBadge": restored_badge,
-            "videoViewport": video_vp,
-            "checks": checks,
+            "standaloneAppsVerified": standalone_ok,
+            "customEarsAstLiveVerified": custom_ears_ok,
+            "app1WildcardVerdict": app1_verdict,
+            "app2WhaleDelta": app2_delta,
+            "checks1440": checks_1440,
+            "checks1280": checks_1280,
         }
 
         state_dir = ROOT_DIR / "state"
         state_dir.mkdir(parents=True, exist_ok=True)
         (state_dir / "ui_verification_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-        print(json.dumps({k: report[k] for k in [
+        summary_keys = [
             "viewport1440x900ZeroOverflow",
             "viewport1280x720ZeroOverflow",
             "bothThemesVerified",
             "allButtonsMinHeight36",
             "zeroOverlappingButtons",
             "ed25519TamperFlipVerified",
-        ]}, indent=2))
+            "standaloneAppsVerified",
+            "customEarsAstLiveVerified",
+        ]
+        print(json.dumps({k: report[k] for k in summary_keys}, indent=2))
 
-        if not (zero_overflow_1440 and zero_overflow_1280 and both_themes and all_buttons_36 and zero_overlaps and tamper_ok):
+        if not all(report[k] for k in summary_keys):
+            for c in checks_1440 + checks_1280:
+                if (
+                    c["scrollHeight"] > c["innerHeight"]
+                    or c["scrollWidth"] > c["innerWidth"]
+                    or not c["toolbarSingleRow"]
+                    or not c["headerNoClip"]
+                    or c["undersizedButtons"]
+                    or c["overlaps"]
+                ):
+                    print("FAILED SURFACE:", json.dumps(c))
             return 1
         return 0
     finally:

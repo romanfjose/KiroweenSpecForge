@@ -1,5 +1,5 @@
 // packages/specforge-core/src/sandbox-race.mjs
-// Isolated Canary Honeypot Sandbox (Node Permission Model), Spec-Binding & Side-by-Side Drift Race Engine
+// Isolated Canary Honeypot Sandbox (Node Permission Model), Scoped FS Allowlist & Side-by-Side Drift Race Engine
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,18 +15,27 @@ export const CANARY_HONEYPOT_ENV = Object.freeze({
 });
 
 const WORKER_SCRIPT = path.join(import.meta.dirname, 'sandbox-worker.mjs');
-const CORE_PACKAGE_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
+// Strictly scope to packages/specforge-core (1 directory up), NEVER repository root (.env / state protected)
+const CORE_PACKAGE_ROOT = path.resolve(import.meta.dirname, '..');
 
 const nodeMajor = Number(process.versions.node.split('.')[0] || 20);
 const PERMISSION_FLAG = nodeMajor >= 22 ? '--permission' : '--experimental-permission';
 
-function hashFilesSha256(filePaths) {
+export function hashFilesSha256(filePaths) {
   const hash = crypto.createHash('sha256');
-  for (const fp of [...filePaths].sort()) {
-    if (fs.existsSync(fp)) {
-      hash.update(path.basename(fp) + '\n', 'utf8');
-      hash.update(fs.readFileSync(fp, 'utf8').replace(/\r\n/g, '\n'), 'utf8');
+  const normalizedList = [...filePaths].map((fp) => ({
+    abs: path.resolve(fp),
+    key: path.basename(fp).replace(/\\/g, '/')
+  })).sort((a, b) => a.key.localeCompare(b.key));
+
+  for (const item of normalizedList) {
+    if (!fs.existsSync(item.abs)) {
+      throw new Error(`HASH_SOURCE_FILE_MISSING: ${item.abs}`);
     }
+    const content = fs.readFileSync(item.abs, 'utf8').replace(/\r\n/g, '\n');
+    const byteLen = Buffer.byteLength(content, 'utf8');
+    hash.update(`${item.key}:${byteLen}\n`, 'utf8');
+    hash.update(content + '\n', 'utf8');
   }
   return hash.digest('hex');
 }
@@ -185,15 +194,19 @@ export function evaluateCustomPayloadSideBySide({ adapterPath, payload }) {
   return {
     mutant: {
       ok: mutantRun.ok,
+      error: mutantRun.error || null,
       output: mutantRun.output,
       propChecks: mutantRun.propChecks || [],
+      adapterPropertiesMeta: mutantRun.adapterPropertiesMeta || [],
       canary: mutantRun.canary,
       wallMs: mutantRun.wallMs
     },
     guarded: {
       ok: guardedRun.ok,
+      error: guardedRun.error || null,
       output: guardedRun.output,
       propChecks: guardedRun.propChecks || [],
+      adapterPropertiesMeta: guardedRun.adapterPropertiesMeta || [],
       canary: guardedRun.canary,
       wallMs: guardedRun.wallMs
     }
@@ -243,6 +256,7 @@ export function runDriftRace({
     Boolean(guardedLane.fuzzerReport?.allPassed) &&
     guardedTotalRuns >= Math.max(1, specIr.properties.length) &&
     !guardedLane.canary.breached &&
+    guardedLane.canary.sinkholeBlocks === 0 &&
     specBinding.valid;
 
   const receipt = signAttestationReceipt({
@@ -270,6 +284,7 @@ export function runDriftRace({
     codeSha256,
     unprotectedLane: {
       label: 'Unprotected Vibe-Patched Mutant',
+      ok: unprotectedLane.ok,
       wallMs: unprotectedLane.wallMs,
       passedProperties: unprotectedLane.fuzzerReport?.passedProperties || 0,
       totalProperties: specIr.properties.length,
@@ -280,6 +295,7 @@ export function runDriftRace({
     },
     guardedLane: {
       label: 'SpecForge-Guarded Build',
+      ok: guardedLane.ok,
       wallMs: guardedLane.wallMs,
       passedProperties: guardedLane.fuzzerReport?.passedProperties || 0,
       totalProperties: specIr.properties.length,

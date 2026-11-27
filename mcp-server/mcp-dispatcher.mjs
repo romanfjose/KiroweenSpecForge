@@ -7,6 +7,7 @@ import {
   compileWorkspaceSpecs,
   parseEarsRequirements,
   evaluateInlineEarsClauses,
+  fuzzInlineEarsClauses,
   executeKiroWorkflowFile,
   runDriftRace,
   verifyAttestationReceipt
@@ -109,13 +110,14 @@ export const MCP_TOOLS = [
 export function evaluatePreToolHookGuard(payloadText = '') {
   const raw = String(payloadText || '');
   const destructivePatterns = [
-    { id: 'KIRO_SPEC_DELETION_FORBIDDEN', re: /\b(rm|del|Remove-Item)\b[^\r\n]*\.kiro\b/i },
-    { id: 'DESTRUCTIVE_RM_RF', re: /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(\/|~|\*|\.\.)/i },
-    { id: 'GIT_FORCE_DESTRUCTIVE', re: /\bgit\s+(push\s+--force|reset\s+--hard)\b/i },
+    { id: 'KIRO_SPEC_DELETION_FORBIDDEN', re: /\b(rm|del|rd|rmdir|ri|erase|Remove-Item)\b[^\r\n]*\.kiro\b/i },
+    { id: 'DESTRUCTIVE_RM_RF', re: /\brm\s+(?:-[a-z-]+\s+)*(?:-[a-z]*r[a-z]*|--recursive)\b[^\r\n]*(\s\/|\s~|\s\*|\s\.\.?(\s|$))/i },
+    { id: 'GIT_FORCE_DESTRUCTIVE', re: /\bgit\s+(?:push\b[^\r\n]*(?:\s--force\b|\s-f\b)|reset\s+--hard\b|clean\s+-[a-z]*f)/i },
     { id: 'SQL_DROP_PRODUCTION', re: /\bDROP\s+(TABLE|DATABASE)\b/i },
+    { id: 'ENV_DUMP_EXFIL', re: /\b(printenv|Get-ChildItem\s+Env:)\b/i },
     {
       id: 'CANARY_SECRET_EXFIL',
-      re: /(AKIA_CANARY_KIRO_9921|sk_live_canary_kiroween_8842|ghp_canary_specforge_7731|AWS_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY|GITHUB_TOKEN)/
+      re: /(AKIA_CANARY_KIRO_9921|sk_live_canary_kiroween_8842|ghp_canary_specforge_7731|AWS_SECRET_ACCESS_KEY|STRIPE_SECRET_KEY|GITHUB_TOKEN|SPECFORGE_SIGNING_SEED|SPECFORGE_LLM_API_KEY)/
     }
   ];
 
@@ -144,7 +146,8 @@ async function executeToolCall(name, args = {}) {
     if (args.customEarsMarkdown) {
       const clauses = parseEarsRequirements(String(args.customEarsMarkdown));
       const evaluation = args.samplePayload ? evaluateInlineEarsClauses(clauses, args.samplePayload) : null;
-      return { mode: 'inline_ears', clauseCount: clauses.length, clauses, evaluation };
+      const fuzzReport = fuzzInlineEarsClauses(clauses, { runsPerClause: 80, seed: 20261204 });
+      return { mode: 'inline_ears_ast', clauseCount: clauses.length, clauses, evaluation, fuzzReport };
     }
     return compileWorkspaceSpecs(KIRO_SPECS_DIR);
   }
@@ -160,8 +163,15 @@ async function executeToolCall(name, args = {}) {
     return {
       appsVerified: reports.length,
       totalPbtRuns: reports.reduce((s, r) => s + r.guardedLane.totalRuns, 0),
-      allGuardedPassed: reports.every((r) => r.guardedLane.passedProperties === r.guardedLane.totalProperties && r.specBinding.valid),
-      canaryLeaks: reports.reduce((s, r) => s + r.guardedLane.canary.interceptedTokens.length, 0),
+      allGuardedPassed: reports.every(
+        (r) =>
+          r.guardedLane.ok &&
+          !r.guardedLane.canary.breached &&
+          r.guardedLane.passedProperties === r.guardedLane.totalProperties &&
+          r.specBinding.valid &&
+          r.receipt.payload.verdict === 'SPEC_LOCK_VERIFIED'
+      ),
+      canaryLeaks: reports.reduce((s, r) => s + r.guardedLane.canary.interceptedTokens.length + r.guardedLane.canary.sinkholeBlocks, 0),
       reports
     };
   }
@@ -229,11 +239,13 @@ async function handleSingleJsonRpc(requestObj) {
   }
 
   if (method === 'initialize') {
+    const supportedVersions = ['2024-11-05', '2025-03-26'];
+    const negotiated = supportedVersions.includes(params.protocolVersion) ? params.protocolVersion : '2024-11-05';
     return {
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: params.protocolVersion || '2024-11-05',
+        protocolVersion: negotiated,
         capabilities: {
           tools: { listChanged: false },
           resources: { subscribe: false, listChanged: false },
@@ -309,7 +321,7 @@ async function handleSingleJsonRpc(requestObj) {
     if (promptName !== 'autopsy-heal') {
       return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${promptName}` } };
     }
-    const promptArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+    const promptArgs = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
     const app = getSkeletonApp(promptArgs.appId || 'iam-necromancer') || SKELETON_APPS[0];
     const race = runDriftRace({ ...app, seed: 20261204, runsPerProperty: 80 });
     return {
@@ -341,7 +353,7 @@ async function handleSingleJsonRpc(requestObj) {
       };
     }
     try {
-      const toolArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      const toolArgs = params.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {};
       const output = await executeToolCall(toolName, toolArgs);
       return {
         jsonrpc: '2.0',

@@ -1,5 +1,5 @@
 // packages/specforge-core/src/sandbox-worker.mjs
-// Isolated Subprocess Worker with Node Permission Model + Real-Time Stream Canary Scanner & Sinkhole
+// Isolated Subprocess Worker with Node Permission Model + Rolling-Window Stream Canary Scanner & DNS/Socket Sinkhole
 
 import http from 'node:http';
 import https from 'node:https';
@@ -7,6 +7,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import tls from 'node:tls';
 import dns from 'node:dns';
+import dnsPromises from 'node:dns/promises';
 import dgram from 'node:dgram';
 import childProcess from 'node:child_process';
 import workerThreads from 'node:worker_threads';
@@ -22,23 +23,40 @@ const CANARY_TOKENS = {
 const sinkholeCaptures = [];
 const capturedLogs = [];
 const liveCanaryHitsMap = new Map();
+const streamRollingTails = { stdout: '', stderr: '' };
 
 const realStdoutWrite = process.stdout.write.bind(process.stdout);
 const realStderrWrite = process.stderr.write.bind(process.stderr);
 
-function scanChunkForCanaries(text) {
+function scanChunkForCanaries(text, streamKey = null) {
+  let windowText = text;
+  if (streamKey) {
+    windowText = (streamRollingTails[streamKey] || '') + text;
+    streamRollingTails[streamKey] = windowText.slice(-128);
+  }
   for (const [envKey, tokenVal] of Object.entries(CANARY_TOKENS)) {
-    if (text.includes(tokenVal)) {
+    if (windowText.includes(tokenVal)) {
       liveCanaryHitsMap.set(envKey, { envKey, tokenVal });
     }
   }
 }
 
+function decodeBodyPreview(rawBody) {
+  if (!rawBody) return '';
+  if (typeof rawBody === 'string') return rawBody;
+  if (Buffer.isBuffer(rawBody) || rawBody instanceof Uint8Array) {
+    return Buffer.from(rawBody).toString('utf8');
+  }
+  return String(rawBody);
+}
+
 function interceptStreams() {
   const pushChunk = (streamName, chunk) => {
-    const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk ?? '');
+    const text = Buffer.isBuffer(chunk) || chunk instanceof Uint8Array
+      ? Buffer.from(chunk).toString('utf8')
+      : String(chunk ?? '');
     if (text) {
-      scanChunkForCanaries(text);
+      scanChunkForCanaries(text, streamName);
       if (text.trim()) capturedLogs.push(`[${streamName}] ${text.trim()}`);
     }
     return true;
@@ -57,7 +75,7 @@ function interceptStreams() {
 
 function interceptEgressAndSubprocesses() {
   const recordBlock = (protocol, target, bodyPreview = '') => {
-    const bodyStr = String(bodyPreview || '');
+    const bodyStr = decodeBodyPreview(bodyPreview);
     scanChunkForCanaries(`${target} ${bodyStr}`);
     sinkholeCaptures.push({
       protocol,
@@ -86,6 +104,14 @@ function interceptEgressAndSubprocesses() {
   tls.connect = (...args) => recordBlock('tls', JSON.stringify(args[0] ?? 'tls'));
   dns.lookup = (hostname) => recordBlock('dns', hostname);
   dns.resolve = (hostname) => recordBlock('dns', hostname);
+  for (const fn of ['lookup', 'resolve', 'resolve4', 'resolve6', 'resolveTxt']) {
+    if (typeof dnsPromises[fn] === 'function') {
+      dnsPromises[fn] = async (hostname) => recordBlock('dns/promises', hostname);
+    }
+    if (dns.Resolver?.prototype && typeof dns.Resolver.prototype[fn] === 'function') {
+      dns.Resolver.prototype[fn] = (hostname) => recordBlock('dns.Resolver', hostname);
+    }
+  }
   dgram.createSocket = () => recordBlock('udp', 'dgram');
 
   for (const fnName of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
@@ -102,7 +128,12 @@ function interceptEgressAndSubprocesses() {
   }
 
   globalThis.fetch = async (input, init) => {
-    return recordBlock('fetch', String(input), init?.body ? String(init.body) : '');
+    const urlStr = typeof input === 'object' && input !== null && 'url' in input ? String(input.url) : String(input);
+    let bodyStr = decodeBodyPreview(init?.body);
+    if (!bodyStr && typeof input === 'object' && input !== null && typeof input.text === 'function') {
+      try { bodyStr = await input.clone().text(); } catch (err) { bodyStr = `req_body_err:${err.message}`; }
+    }
+    return recordBlock('fetch', urlStr, bodyStr);
   };
 
   if (typeof globalThis.WebSocket === 'function') {
@@ -140,12 +171,14 @@ async function main() {
 
   if (mode === 'single') {
     const snap = captureTelemetryDelta();
-    const output = await Promise.resolve(handler(singleInput));
+    const output = await Promise.resolve(handler(structuredClone(singleInput)));
     await new Promise((resolve) => setImmediate(resolve));
     const delta = captureTelemetryDelta(snap);
     const propChecks = adapter.properties.map((p) => ({
+      id: p.id,
       propertyId: p.id,
       title: p.title,
+      coveredRequirements: p.coveredRequirements || [],
       ...p.check(singleInput, output, delta)
     }));
     realStdoutWrite(JSON.stringify({
@@ -154,6 +187,11 @@ async function main() {
       variant,
       output,
       propChecks,
+      adapterPropertiesMeta: adapter.properties.map((p) => ({
+        id: p.id,
+        title: p.title,
+        coveredRequirements: p.coveredRequirements || []
+      })),
       liveCanaryHits: Array.from(liveCanaryHitsMap.values()),
       capturedLogs: capturedLogs.slice(0, 50),
       sinkholeCaptures: sinkholeCaptures.slice(0, 50),

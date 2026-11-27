@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="warm">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webhook Ossuary — Idempotent BigInt FinTech Ledger (SpecForge App #2)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="cockpit-shell" id="ossuary-terminal-root">
+    <header class="cockpit-header">
+      <div class="brand-cluster">
+        <span class="brand-emblem" aria-hidden="true">💳</span>
+        <div>
+          <h1 class="brand-title">WEBHOOK OSSUARY <span class="brand-tag">SKELETON CREW APP #2 · BIGINT FINTECH LEDGER</span></h1>
+          <p class="brand-sub">Standalone Idempotent Payment Webhook &amp; Double-Entry Reconciler powered by <code>packages/specforge-core</code></p>
+        </div>
+      </div>
+      <div class="header-right">
+        <nav class="surface-switcher" aria-label="Skeleton Crew Live Applications">
+          <a class="surface-pill" href="/">🎃 Master Cockpit</a>
+          <a class="surface-pill" href="/apps/iam-necromancer">🛡️ App #1: IAM Studio</a>
+          <a class="surface-pill is-current" href="/apps/webhook-ossuary" aria-current="page">💳 App #2: Ledger</a>
+        </nav>
+        <button type="button" class="btn btn-secondary" id="btn-theme-toggle">🌙 Dark Theme</button>
+        <span class="status-pill status-honest" id="ledger-spec-lock-pill">SPEC-LOCKED · REQ-LEDGER-01..04</span>
+      </div>
+    </header>
+
+    <nav class="control-bar" aria-label="Webhook Stream Scenarios and Actions">
+      <div class="app-selector-group" role="group" aria-label="Payment Webhook Presets">
+        <button type="button" class="btn btn-bone is-active" id="btn-ledger-clean" data-stream="clean">💳 Checkout + Partial Refund</button>
+        <button type="button" class="btn btn-bone" id="btn-ledger-storm" data-stream="storm">🌩️ 3x Stripe Retry Storm</button>
+        <button type="button" class="btn btn-bone" id="btn-ledger-whale" data-stream="whale">🐋 $100M Out-of-Order Wire</button>
+        <button type="button" class="btn btn-bone" id="btn-ledger-poison" data-stream="poison">🛑 Negative &amp; EUR Poison</button>
+      </div>
+      <div class="primary-actions">
+        <button type="button" class="btn btn-secondary" id="btn-inject-retry">➕ Inject Duplicate Retry</button>
+        <button type="button" class="btn btn-primary" id="btn-reconcile-ledger">⚡ Reconcile BigInt Ledger</button>
+      </div>
+    </nav>
+
+    <section class="hero-verdict-banner" aria-live="polite">
+      <div class="what-happened-strip">
+        <span class="what-happened-text" id="ledger-what-happened">
+          <span class="what-label">WHAT HAPPENED:</span>
+          <span id="ledger-what-body">Reconciled payment stream with 0-cent BigInt conservation delta (net + fee + refund === gross). Duplicate retries and malformed payloads were deterministically quarantined under REQ-LEDGER-01..04.</span>
+        </span>
+      </div>
+      <div class="verdict-chips">
+        <div class="v-chip v-chip-safe" id="ledger-chip-conservation">
+          <span class="chip-kicker">DOUBLE-ENTRY CONSERVATION</span>
+          <strong id="ledger-chip-conservation-val">0¢ DELTA · EXACT BIGINT</strong>
+        </div>
+        <div class="v-chip v-chip-breach" id="ledger-chip-mutant">
+          <span class="chip-kicker">UNPROTECTED FLOAT MUTANT</span>
+          <strong id="ledger-chip-mutant-val">INFLATED BALANCE CAUGHT</strong>
+        </div>
+        <div class="v-chip v-chip-crypto" id="ledger-chip-receipt">
+          <span class="chip-kicker">SPECFORGE CORE RECEIPT</span>
+          <strong id="ledger-chip-receipt-val">ED25519 SPEC-LOCK VALID</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="workspace-stage">
+      <div class="split-two">
+        <section class="panel-card" aria-label="Webhook Event Stream Input">
+          <div class="panel-head-inline">
+            <h2>1. Inbound Payment Gateway Webhook Batch</h2>
+            <span class="badge badge-safe" id="ledger-batch-meta">USD · 290 bps (2.90%)</span>
+          </div>
+          <div class="form-grid-2">
+            <label class="compact-field">
+              <span>Ledger Currency</span>
+              <input type="text" id="ledger-currency-input" class="text-input" value="USD" />
+            </label>
+            <label class="compact-field">
+              <span>Platform Fee (Basis Points, 290 = 2.90%)</span>
+              <input type="number" id="ledger-feebps-input" class="text-input" value="290" min="0" max="10000" />
+            </label>
+          </div>
+          <label class="field-label" for="ledger-events-editor">Webhook Events Array (<code>charge.succeeded</code>, <code>charge.refunded</code>, <code>payout.settled</code>):</label>
+          <textarea id="ledger-events-editor" class="code-textarea textarea-flex" rows="10"></textarea>
+        </section>
+
+        <section class="panel-card" aria-label="T-Account Balance Sheet and SpecForge Proof">
+          <div class="panel-head-inline">
+            <h2>2. Live Double-Entry T-Account &amp; <code>.kiro/specs</code> Gate</h2>
+            <span class="badge badge-safe" id="ledger-delta-badge">DELTA: $0.00 (0¢)</span>
+          </div>
+          <div class="metric-row">
+            <div class="mini-stat">
+              <span>Gross Captured</span>
+              <strong id="stat-gross">$1,400.00</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Merchant Net + Fee</span>
+              <strong id="stat-net-fee">$1,165.20 + $34.80</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Refunded / Deduped</span>
+              <strong id="stat-refund-dedup">$200.00 · 0 Dedup</strong>
+            </div>
+          </div>
+          <div class="code-box-label">Compiled <code>.kiro/specs/webhook-ossuary</code> Invariants:</div>
+          <ul class="property-list" id="ledger-prop-list"></ul>
+          <div class="code-box-label">Event-by-Event Idempotency Log &amp; Signed <code>Ed25519</code> Receipt:</div>
+          <pre class="terminal-box" id="ledger-telemetry-pre">Initializing standalone Webhook Ossuary terminal…</pre>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="/apps/webhook-ossuary/ossuary-terminal.js"></script>
+</body>
+</html>

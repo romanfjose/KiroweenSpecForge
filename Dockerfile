@@ -9,6 +9,7 @@ COPY --chown=specforge:specforge apps ./apps
 COPY --chown=specforge:specforge mcp-server ./mcp-server
 COPY --chown=specforge:specforge adapters ./adapters
 COPY --chown=specforge:specforge public ./public
+RUN mkdir -p /app/state && chown -R specforge:specforge /app
 USER specforge
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0

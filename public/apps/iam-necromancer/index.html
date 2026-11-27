@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="warm">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IAM Necromancer — Cloud Policy Least-Privilege Studio (SpecForge App #1)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="cockpit-shell" id="iam-studio-root">
+    <header class="cockpit-header">
+      <div class="brand-cluster">
+        <span class="brand-emblem" aria-hidden="true">🛡️</span>
+        <div>
+          <h1 class="brand-title">IAM NECROMANCER <span class="brand-tag">SKELETON CREW APP #1 · CLOUD SECURITY AST</span></h1>
+          <p class="brand-sub">Standalone AWS IAM Least-Privilege &amp; Tenant Boundary Studio powered by <code>packages/specforge-core</code></p>
+        </div>
+      </div>
+      <div class="header-right">
+        <nav class="surface-switcher" aria-label="Skeleton Crew Live Applications">
+          <a class="surface-pill" href="/">🎃 Master Cockpit</a>
+          <a class="surface-pill is-current" href="/apps/iam-necromancer" aria-current="page">🛡️ App #1: IAM Studio</a>
+          <a class="surface-pill" href="/apps/webhook-ossuary">💳 App #2: Ledger</a>
+        </nav>
+        <button type="button" class="btn btn-secondary" id="btn-theme-toggle">🌙 Dark Theme</button>
+        <span class="status-pill status-honest" id="iam-spec-lock-pill">SPEC-LOCKED · REQ-IAM-01..04</span>
+      </div>
+    </header>
+
+    <nav class="control-bar" aria-label="IAM Scenario Presets and Actions">
+      <div class="app-selector-group" role="group" aria-label="Cloud Policy Scenarios">
+        <button type="button" class="btn btn-bone is-active" id="btn-preset-scoped" data-preset="scoped">✅ Scoped Tenant Read</button>
+        <button type="button" class="btn btn-bone" id="btn-preset-wildcard" data-preset="wildcard">🧟 Friday Wildcard Hotfix</button>
+        <button type="button" class="btn btn-bone" id="btn-preset-intruder" data-preset="intruder">🕵️ Cross-Org Intruder</button>
+        <button type="button" class="btn btn-bone" id="btn-preset-deny" data-preset="deny">🔒 Explicit Deny Override</button>
+      </div>
+      <div class="primary-actions">
+        <button type="button" class="btn btn-primary" id="btn-eval-iam">⚡ Evaluate IAM Request &amp; Spec-Lock</button>
+      </div>
+    </nav>
+
+    <section class="hero-verdict-banner" aria-live="polite">
+      <div class="what-happened-strip">
+        <span class="what-label">WHAT HAPPENED:</span>
+        <span id="iam-what-happened">
+          Scoped S3 read request (s3:GetObject) from org o-prod-cuyo01 matched Statement TenantVaultScopedRead with explicit aws:PrincipalOrgID guard. All 4 compiled .kiro/specs/iam-necromancer EARS invariants verified (0 Canary leaks).
+        </span>
+      </div>
+      <div class="verdict-chips">
+        <div class="v-chip v-chip-safe" id="iam-chip-decision">
+          <span class="chip-kicker">GUARDED ENGINE DECISION</span>
+          <strong id="iam-chip-decision-val">ALLOW · SCOPED_ALLOW_VERIFIED</strong>
+        </div>
+        <div class="v-chip v-chip-safe" id="iam-chip-mutant">
+          <span class="chip-kicker">VIBE-MUTANT DRIFT DELTA</span>
+          <strong id="iam-chip-mutant-val">4/4 EARS Hold · Canary Clean</strong>
+        </div>
+        <div class="v-chip v-chip-crypto" id="iam-chip-receipt">
+          <span class="chip-kicker">SPECFORGE CORE RECEIPT</span>
+          <strong id="iam-chip-receipt-val">ED25519 SPEC-LOCK VALID</strong>
+        </div>
+      </div>
+    </section>
+
+    <div class="workspace-stage">
+      <div class="split-two">
+        <section class="panel-card" aria-label="IAM Policy and Request Editor">
+          <div class="panel-head-inline">
+            <h2>1. Simulated AWS Access Request &amp; IAM Policy JSON</h2>
+            <span class="badge badge-safe" id="iam-input-mode-badge">AWS IAM 2012-10-17</span>
+          </div>
+          <div class="form-grid-4">
+            <label class="compact-field">
+              <span>IAM Action</span>
+              <input type="text" id="iam-req-action" class="text-input" value="s3:GetObject" />
+            </label>
+            <label class="compact-field">
+              <span>Target Resource ARN</span>
+              <input type="text" id="iam-req-resource" class="text-input" value="arn:aws:s3:::tenant-alpha-vault/invoices/2026-11.pdf" />
+            </label>
+            <label class="compact-field">
+              <span>Caller PrincipalOrgID</span>
+              <input type="text" id="iam-req-caller-org" class="text-input" value="o-prod-cuyo01" />
+            </label>
+            <label class="compact-field">
+              <span>Vault Owner OrgID</span>
+              <input type="text" id="iam-req-expected-org" class="text-input" value="o-prod-cuyo01" />
+            </label>
+          </div>
+          <label class="field-label" for="iam-policy-editor">IAM Policy Document (<code>Statement</code> array evaluated in Node <code>--permission</code> sandbox):</label>
+          <textarea id="iam-policy-editor" class="code-textarea textarea-flex" rows="10"></textarea>
+        </section>
+
+        <section class="panel-card" aria-label="Evaluation Verdict and SpecForge Attestation">
+          <div class="panel-head-inline">
+            <h2>2. Least-Privilege Verdict &amp; Compiled <code>.kiro/specs</code> Gate</h2>
+            <span class="badge badge-safe" id="iam-verdict-badge">ALLOW · SCOPED</span>
+          </div>
+          <div class="metric-row">
+            <div class="mini-stat">
+              <span>Matched Statement</span>
+              <strong id="iam-matched-sid">TenantVaultScopedRead</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Org Boundary Check</span>
+              <strong class="text-safe" id="iam-org-status">VERIFIED (o-prod-cuyo01)</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Unprotected Mutant Would</span>
+              <strong id="iam-mutant-compare">ALLOW + Leak Canary</strong>
+            </div>
+          </div>
+          <p class="helper-copy" id="iam-audit-note">Scoped access verified for s3:GetObject under org o-prod-cuyo01.</p>
+          <div class="code-box-label">Compiled <code>.kiro/specs/iam-necromancer</code> Properties (Live on Request):</div>
+          <ul class="property-list" id="iam-prop-list"></ul>
+          <div class="code-box-label">Signed <code>specforge-core</code> Execution &amp; Receipt Telemetry:</div>
+          <pre class="terminal-box" id="iam-telemetry-pre">Initializing standalone IAM Necromancer studio…</pre>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="/apps/iam-necromancer/iam-studio.js"></script>
+</body>
+</html>

@@ -3,9 +3,10 @@
   "hooks": [
     {
       "name": "pre-tool-canary-shield",
-      "description": "Inspect outbound agent tool payloads before execution to block destructive filesystem commands or canary credential exfiltration.",
+      "description": "Inspect outbound shell tool commands before execution to block destructive .kiro deletion or canary credential exfiltration (exits 2 to block).",
       "enabled": true,
       "trigger": "PreToolUse",
+      "matcher": "^(shell|bash|execute.*)$",
       "action": {
         "type": "command",
         "command": "node cli.mjs hook-guard pre-tool"

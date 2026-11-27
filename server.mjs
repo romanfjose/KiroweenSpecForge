@@ -1,12 +1,14 @@
 // server.mjs
-// SpecForge Hardened HTTP Control Plane, <50ms Pre-Warmed Telemetry Cache & Streamable HTTP MCP (/mcp)
+// SpecForge Hardened HTTP Control Plane, <50ms Pre-Warmed Telemetry Cache, Standalone App APIs & Streamable HTTP MCP (/mcp)
 
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import {
   compileSpecDir,
   compileWorkspaceSpecs,
+  validateAdapterAgainstSpecIr,
   parseEarsRequirements,
   evaluateInlineEarsClauses,
   fuzzInlineEarsClauses,
@@ -17,6 +19,7 @@ import {
   signAttestationReceipt,
   verifyAttestationReceipt
 } from './packages/specforge-core/index.mjs';
+import { hashFilesSha256 } from './packages/specforge-core/src/sandbox-race.mjs';
 import { SKELETON_APPS, getSkeletonApp } from './apps/app-registry.mjs';
 import { getSurgeonRuntimeStatus, synthesizeMinimalPatchAdvice } from './adapters/llm-surgeon.mjs';
 import { handleMcpJsonRpc, MCP_TOOLS, evaluatePreToolHookGuard } from './mcp-server/mcp-dispatcher.mjs';
@@ -26,6 +29,7 @@ const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const SPECS_ROOT = path.join(ROOT_DIR, '.kiro', 'specs');
 const HOOKS_ROOT = path.join(ROOT_DIR, '.kiro', 'hooks');
 const STEERING_ROOT = path.join(ROOT_DIR, '.kiro', 'steering');
+const AGENTS_ROOT = path.join(ROOT_DIR, '.kiro', 'agents');
 const WORKFLOW_FILE = path.join(ROOT_DIR, '.kiro', 'workflows', 'autonomous-spec-audit.yaml');
 
 const MIME_TYPES = {
@@ -50,8 +54,11 @@ const warmState = {
   specManifest: null,
   racesByApp: new Map(),
   hooks: [],
-  steeringFiles: []
+  steeringFiles: [],
+  agents: []
 };
+
+let activeWorkflowPromise = null;
 
 export function prewarmServerState() {
   warmState.specManifest = compileWorkspaceSpecs(SPECS_ROOT);
@@ -73,14 +80,18 @@ export function prewarmServerState() {
         return { file: f, inclusion: incMatch ? incMatch[1] : 'always', lines: raw.split(/\r?\n/).length };
       });
   }
+  if (fs.existsSync(AGENTS_ROOT)) {
+    warmState.agents = fs.readdirSync(AGENTS_ROOT)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => ({ file: f, ...JSON.parse(fs.readFileSync(path.join(AGENTS_ROOT, f), 'utf8')) }));
+  }
   return warmState;
 }
 
 function buildCorsHeaders(req) {
   const origin = String(req.headers.origin || '');
-  const isAllowedOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
-    || /^https:\/\/kiroween-specforge(\.web\.app|\.firebaseapp\.com)$/i.test(origin);
-  if (!isAllowedOrigin) return {};
+  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  if (!isLocalOrigin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -90,35 +101,6 @@ function buildCorsHeaders(req) {
 }
 
 function readJsonBody(req, maxBytes = 512 * 1024) {
-  if (Buffer.isBuffer(req.rawBody)) {
-    if (req.rawBody.length > maxBytes) {
-      return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
-    }
-    const raw = req.rawBody.toString('utf8').trim();
-    if (!raw) return Promise.resolve({});
-    try {
-      return Promise.resolve(JSON.parse(raw));
-    } catch (err) {
-      return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
-    }
-  }
-  if (req.body !== undefined && req.body !== null && req.readableEnded) {
-    if (typeof req.body === 'string') {
-      if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
-        return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
-      }
-      const trimmed = req.body.trim();
-      if (!trimmed) return Promise.resolve({});
-      try {
-        return Promise.resolve(JSON.parse(trimmed));
-      } catch (err) {
-        return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
-      }
-    }
-    if (typeof req.body === 'object') {
-      return Promise.resolve(req.body);
-    }
-  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -128,8 +110,8 @@ function readJsonBody(req, maxBytes = 512 * 1024) {
       total += chunk.length;
       if (total > maxBytes) {
         rejected = true;
+        req.pause();
         reject(new Error('PAYLOAD_TOO_LARGE'));
-        req.resume();
         return;
       }
       chunks.push(chunk);
@@ -155,13 +137,19 @@ function readJsonBody(req, maxBytes = 512 * 1024) {
 
 function sendJson(req, res, statusCode, payload) {
   const body = JSON.stringify(payload);
+  const extra = statusCode === 413 ? { Connection: 'close' } : {};
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     ...SECURITY_HEADERS,
-    ...buildCorsHeaders(req)
+    ...buildCorsHeaders(req),
+    ...extra
   });
-  res.end(body);
+  res.end(body, () => {
+    if (statusCode === 413) {
+      req.destroy();
+    }
+  });
 }
 
 function parseBoundedRuns(rawRuns, defaultRuns = 250) {
@@ -225,6 +213,7 @@ export function createSpecForgeServer() {
           races,
           hooks: warmState.hooks,
           steeringFiles: warmState.steeringFiles,
+          agents: warmState.agents,
           mcpTools: MCP_TOOLS
         });
         return;
@@ -296,28 +285,48 @@ export function createSpecForgeServer() {
       if ((pathname === '/api/apps/iam-necromancer/evaluate' || pathname === '/api/apps/webhook-ossuary/reconcile') && req.method === 'POST') {
         try {
           const body = await readJsonBody(req);
-          const targetAppId = pathname.includes('iam-necromancer') ? 'iam-necromancer' : 'webhook-ossuary';
-          const app = getSkeletonApp(targetAppId);
+          const payload = body?.payload;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            sendJson(req, res, 400, { ok: false, error: 'Expected JSON object in request.payload' });
+            return;
+          }
+          const isIam = pathname.includes('iam-necromancer');
+          if (!isIam && !Array.isArray(payload.events)) {
+            sendJson(req, res, 400, { ok: false, error: 'Webhook Ossuary requires an Array in payload.events' });
+            return;
+          }
+          const app = getSkeletonApp(isIam ? 'iam-necromancer' : 'webhook-ossuary');
           const comparison = evaluateCustomPayloadSideBySide({
             adapterPath: app.adapterPath,
-            payload: body.payload || {}
+            payload
           });
           const specIr = compileSpecDir(app.specDirPath);
+          const codeSha256 = hashFilesSha256([app.adapterPath, ...app.sourceFiles]);
+          const specBinding = validateAdapterAgainstSpecIr(specIr, comparison.guarded.adapterPropertiesMeta || []);
           const guardedProps = comparison.guarded.propChecks || [];
           const passedProps = guardedProps.filter((p) => p.pass).length;
+          const isCleanLock =
+            comparison.guarded.ok &&
+            guardedProps.length === specIr.properties.length &&
+            passedProps === guardedProps.length &&
+            specBinding.valid &&
+            !comparison.guarded.canary.breached &&
+            comparison.guarded.canary.sinkholeBlocks === 0;
+
           const receipt = signAttestationReceipt({
             appId: app.appId,
             specName: specIr.specName,
             specSha256: specIr.specSha256,
-            codeSha256: warmState.racesByApp.get(app.appId)?.codeSha256 || specIr.specSha256,
+            codeSha256,
+            evaluationMode: 'SINGLE_INPUT_PROBE',
             seed: 20261204,
-            totalPbtRuns: Math.max(1, guardedProps.length),
+            totalPbtRuns: comparison.guarded.ok ? 1 : 0,
             propertiesPassed: passedProps,
-            propertiesTotal: guardedProps.length,
-            specBindingValid: true,
+            propertiesTotal: specIr.properties.length,
+            specBindingValid: specBinding.valid,
             canaryLeaksInGuarded: comparison.guarded.canary.interceptedTokens.length,
             mutantDriftCaught: (comparison.mutant.propChecks || []).some((p) => !p.pass) || comparison.mutant.canary.breached,
-            verdict: passedProps === guardedProps.length && !comparison.guarded.canary.breached ? 'SPEC_LOCK_VERIFIED' : 'SPEC_DRIFT_BLOCKED'
+            verdict: isCleanLock ? 'SPEC_LOCK_VERIFIED' : 'SPEC_DRIFT_BLOCKED'
           });
           sendJson(req, res, 200, { ok: true, appId: app.appId, specSha256: specIr.specSha256, comparison, receipt });
         } catch (err) {
@@ -351,7 +360,11 @@ export function createSpecForgeServer() {
       if (pathname === '/api/workflow' && req.method === 'POST') {
         try {
           await readJsonBody(req);
-          const workflowReport = await executeKiroWorkflowFile(WORKFLOW_FILE, ROOT_DIR);
+          if (!activeWorkflowPromise) {
+            activeWorkflowPromise = executeKiroWorkflowFile(WORKFLOW_FILE, ROOT_DIR)
+              .finally(() => { activeWorkflowPromise = null; });
+          }
+          const workflowReport = await activeWorkflowPromise;
           sendJson(req, res, 200, { ok: workflowReport.ok, workflowReport });
         } catch (err) {
           sendJson(req, res, err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, { ok: false, error: err.message });
@@ -411,7 +424,7 @@ export function createSpecForgeServer() {
         'Cache-Control': 'no-cache',
         ...SECURITY_HEADERS
       });
-      fs.createReadStream(safePath).pipe(res);
+      pipeline(fs.createReadStream(safePath), res, () => {});
     } catch (fatalErr) {
       if (!res.headersSent) {
         sendJson(req, res, 500, { ok: false, error: `INTERNAL_SERVER_ERROR: ${fatalErr.message}` });

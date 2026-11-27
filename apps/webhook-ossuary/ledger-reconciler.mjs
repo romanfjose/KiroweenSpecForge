@@ -1,16 +1,35 @@
 // apps/webhook-ossuary/ledger-reconciler.mjs
 // Skeleton Crew App #2: Spec-Compliant BigInt-Safe Integer-Cent Idempotent FinTech Webhook Reconciler
-// Handles first-sight eventId replay locks, out-of-order refunds, payout.settled events, currency guards, and $100M+ BigInt fee math.
+// Enforces first-sight eventId locks, strict feeBps validation, MAX_SAFE_INTEGER ceiling, out-of-order refunds & non-tautological delta check.
 
-export const MAX_EVENT_AMOUNT_CENTS = 1_000_000_000_000; // $10B per-event cap preventing Number.MAX_SAFE_INTEGER overflow
+export const MAX_EVENT_AMOUNT_CENTS = 1_000_000_000_000; // $10B per-event cap
+const MAX_SAFE_TOTAL_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
 export function reconcileWebhooksGuarded(input) {
   const rawFeeBps = input?.feeBps;
-  const feeBps = Number.isSafeInteger(rawFeeBps) && rawFeeBps >= 0 && rawFeeBps <= 10000
-    ? rawFeeBps
-    : 290;
+  const hasExplicitFee = rawFeeBps !== undefined && rawFeeBps !== null && rawFeeBps !== '';
+  const feeValid = !hasExplicitFee || (Number.isSafeInteger(rawFeeBps) && rawFeeBps >= 0 && rawFeeBps <= 10000);
+  const feeBps = !hasExplicitFee ? 290 : (feeValid ? rawFeeBps : 290);
   const expectedCurrency = String(input?.currency || 'USD').toUpperCase();
   const events = Array.isArray(input?.events) ? input.events : [];
+
+  if (!feeValid) {
+    return {
+      currency: expectedCurrency,
+      feeBpsUsed: 0,
+      grossCapturedCents: 0,
+      merchantNetCents: 0,
+      availableMerchantCents: 0,
+      payoutSettledCents: 0,
+      platformFeeCents: 0,
+      refundedCents: 0,
+      duplicatesIgnored: 0,
+      invalidRejected: events.length || 1,
+      conservationDeltaCents: 0,
+      appliedCount: 0,
+      appliedLog: [{ eventId: 'batch', status: 'INVALID_FEE_BPS_REJECTED' }]
+    };
+  }
 
   const seenEventIds = new Set();
   const charges = new Map();
@@ -36,7 +55,6 @@ export function reconcileWebhooksGuarded(input) {
       appliedLog.push({ eventId: '', status: 'MISSING_EVENT_ID_REJECTED' });
       return null;
     }
-    // REQ-LEDGER-01: Record seenEventIds immediately on first sight so any subsequent replay is deterministically ignored
     if (seenEventIds.has(eventId)) {
       duplicatesIgnored++;
       appliedLog.push({ eventId, status: 'DUPLICATE_IGNORED' });
@@ -70,6 +88,11 @@ export function reconcileWebhooksGuarded(input) {
       if (charges.has(v.chargeId)) {
         duplicatesIgnored++;
         appliedLog.push({ eventId: v.eventId, status: 'CHARGE_ALREADY_CAPTURED' });
+        continue;
+      }
+      if (grossCaptured + v.amountBig > MAX_SAFE_TOTAL_BIG) {
+        invalidRejected++;
+        appliedLog.push({ eventId: v.eventId, status: 'LEDGER_CEILING_EXCEEDED' });
         continue;
       }
       const feeBig = (v.amountBig * BigInt(feeBps)) / 10000n;
@@ -121,21 +144,27 @@ export function reconcileWebhooksGuarded(input) {
     appliedLog.push({ eventId: v.eventId, status: 'PAYOUT_SETTLED', amountCents: v.amountCents });
   }
 
-  const merchantNetBig = grossCaptured - platformFee - refunded;
-  const availableMerchantBig = merchantNetBig - payoutSettled;
+  const grossCapturedCents = Number(grossCaptured);
+  const platformFeeCents = Number(platformFee);
+  const refundedCents = Number(refunded);
+  const merchantNetCents = Number(grossCaptured - platformFee - refunded);
+  const payoutSettledCents = Number(payoutSettled);
+  const availableMerchantCents = Number((grossCaptured - platformFee - refunded) - payoutSettled);
+  // Compute delta over returned JS Numbers so any IEEE-754 precision loss is surfaced rather than tautologically masked
+  const conservationDeltaCents = (merchantNetCents + platformFeeCents + refundedCents) - grossCapturedCents;
 
   return {
     currency: expectedCurrency,
     feeBpsUsed: feeBps,
-    grossCapturedCents: Number(grossCaptured),
-    merchantNetCents: Number(merchantNetBig),
-    availableMerchantCents: Number(availableMerchantBig),
-    payoutSettledCents: Number(payoutSettled),
-    platformFeeCents: Number(platformFee),
-    refundedCents: Number(refunded),
+    grossCapturedCents,
+    merchantNetCents,
+    availableMerchantCents,
+    payoutSettledCents,
+    platformFeeCents,
+    refundedCents,
     duplicatesIgnored,
     invalidRejected,
-    conservationDeltaCents: Number((merchantNetBig + platformFee + refunded) - grossCaptured),
+    conservationDeltaCents,
     appliedCount: charges.size + appliedFollowups,
     appliedLog
   };
