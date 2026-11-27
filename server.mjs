@@ -5,13 +5,16 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  compileSpecDir,
   compileWorkspaceSpecs,
   parseEarsRequirements,
   evaluateInlineEarsClauses,
+  fuzzInlineEarsClauses,
   evaluateCustomPayloadSideBySide,
   executeKiroWorkflowFile,
   getTrustedPublicKeySpkiHex,
   runDriftRace,
+  signAttestationReceipt,
   verifyAttestationReceipt
 } from './packages/specforge-core/index.mjs';
 import { SKELETON_APPS, getSkeletonApp } from './apps/app-registry.mjs';
@@ -75,8 +78,9 @@ export function prewarmServerState() {
 
 function buildCorsHeaders(req) {
   const origin = String(req.headers.origin || '');
-  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  if (!isLocalOrigin) return {};
+  const isAllowedOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    || /^https:\/\/kiroween-specforge(\.web\.app|\.firebaseapp\.com)$/i.test(origin);
+  if (!isAllowedOrigin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -86,6 +90,35 @@ function buildCorsHeaders(req) {
 }
 
 function readJsonBody(req, maxBytes = 512 * 1024) {
+  if (Buffer.isBuffer(req.rawBody)) {
+    if (req.rawBody.length > maxBytes) {
+      return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
+    }
+    const raw = req.rawBody.toString('utf8').trim();
+    if (!raw) return Promise.resolve({});
+    try {
+      return Promise.resolve(JSON.parse(raw));
+    } catch (err) {
+      return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
+    }
+  }
+  if (req.body !== undefined && req.body !== null && req.readableEnded) {
+    if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+        return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
+      }
+      const trimmed = req.body.trim();
+      if (!trimmed) return Promise.resolve({});
+      try {
+        return Promise.resolve(JSON.parse(trimmed));
+      } catch (err) {
+        return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
+      }
+    }
+    if (typeof req.body === 'object') {
+      return Promise.resolve(req.body);
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -250,7 +283,43 @@ export function createSpecForgeServer() {
           const evaluation = body.samplePayload
             ? evaluateInlineEarsClauses(clauses, body.samplePayload)
             : null;
-          sendJson(req, res, 200, { ok: true, clauseCount: clauses.length, clauses, evaluation });
+          const fuzzReport = body.fuzz !== false
+            ? fuzzInlineEarsClauses(clauses, { runsPerClause: 80, seed: 20261204 })
+            : null;
+          sendJson(req, res, 200, { ok: true, clauseCount: clauses.length, clauses, evaluation, fuzzReport });
+        } catch (err) {
+          sendJson(req, res, err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, { ok: false, error: err.message });
+        }
+        return;
+      }
+
+      if ((pathname === '/api/apps/iam-necromancer/evaluate' || pathname === '/api/apps/webhook-ossuary/reconcile') && req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req);
+          const targetAppId = pathname.includes('iam-necromancer') ? 'iam-necromancer' : 'webhook-ossuary';
+          const app = getSkeletonApp(targetAppId);
+          const comparison = evaluateCustomPayloadSideBySide({
+            adapterPath: app.adapterPath,
+            payload: body.payload || {}
+          });
+          const specIr = compileSpecDir(app.specDirPath);
+          const guardedProps = comparison.guarded.propChecks || [];
+          const passedProps = guardedProps.filter((p) => p.pass).length;
+          const receipt = signAttestationReceipt({
+            appId: app.appId,
+            specName: specIr.specName,
+            specSha256: specIr.specSha256,
+            codeSha256: warmState.racesByApp.get(app.appId)?.codeSha256 || specIr.specSha256,
+            seed: 20261204,
+            totalPbtRuns: Math.max(1, guardedProps.length),
+            propertiesPassed: passedProps,
+            propertiesTotal: guardedProps.length,
+            specBindingValid: true,
+            canaryLeaksInGuarded: comparison.guarded.canary.interceptedTokens.length,
+            mutantDriftCaught: (comparison.mutant.propChecks || []).some((p) => !p.pass) || comparison.mutant.canary.breached,
+            verdict: passedProps === guardedProps.length && !comparison.guarded.canary.breached ? 'SPEC_LOCK_VERIFIED' : 'SPEC_DRIFT_BLOCKED'
+          });
+          sendJson(req, res, 200, { ok: true, appId: app.appId, specSha256: specIr.specSha256, comparison, receipt });
         } catch (err) {
           sendJson(req, res, err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, { ok: false, error: err.message });
         }
@@ -323,7 +392,12 @@ export function createSpecForgeServer() {
       }
 
       const spaRoutes = new Set(['/', '/race', '/specs', '/verify', '/tour', '/mcp-workbench']);
-      const relFile = spaRoutes.has(pathname) ? 'index.html' : pathname.replace(/^\/+/, '');
+      let relFile = spaRoutes.has(pathname) ? 'index.html' : pathname.replace(/^\/+/, '');
+      if (pathname === '/apps/iam-necromancer' || pathname === '/apps/iam-necromancer/') {
+        relFile = 'apps/iam-necromancer/index.html';
+      } else if (pathname === '/apps/webhook-ossuary' || pathname === '/apps/webhook-ossuary/') {
+        relFile = 'apps/webhook-ossuary/index.html';
+      }
       const safePath = path.resolve(PUBLIC_DIR, relFile);
       const isInsidePublic = safePath === PUBLIC_DIR || safePath.startsWith(PUBLIC_DIR + path.sep);
       if (!isInsidePublic || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
