@@ -38,7 +38,7 @@ def inspect_viewport_metrics(page, surface_label: str) -> dict:
     return page.evaluate(
         """(surfaceLabel) => {
       const doc = document.documentElement;
-      const buttons = Array.from(document.querySelectorAll('button')).filter((b) => {
+      const buttons = Array.from(document.querySelectorAll('button, .surface-pill')).filter((b) => {
         const style = window.getComputedStyle(b);
         return style.display !== 'none' && style.visibility !== 'hidden' && b.offsetParent !== null;
       });
