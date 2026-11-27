@@ -1,15 +1,15 @@
 # 🎃 SpecForge — Executable `.kiro/specs` AST Compiler, Shrinking Fuzzer & Anti-Drift Skeleton
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](LICENSE)
-[![Live Demo](https://img.shields.io/badge/Live_Demo-kiroween--specforge.web.app-0ea5e9)](https://kiroween-specforge.web.app/)
+[![Live Demo](https://img.shields.io/badge/Live_Cloud_Run-specforgeapp--uicbvhql2a--uc.a.run.app-0ea5e9)](https://specforgeapp-uicbvhql2a-uc.a.run.app/)
 [![Built with Kiro](https://img.shields.io/badge/Kiro_Native-.kiro%2Fspecs_%2B_hooks_%2B_steering_%2B_agents_%2B_MCP_%2B_Crew-f59e0b)](.kiro/)
 [![Kiroween 2026](https://img.shields.io/badge/Kiroween_2026-Skeleton_Crew_%2B_Frankenstein_Chimera-8b5cf6)](https://kiroween.devpost.com/)
 
-> **🌐 Live Cloud Surfaces (Zero Install Needed):**
-> - **[`https://kiroween-specforge.web.app/`](https://kiroween-specforge.web.app/)** — **SpecForge Master Cockpit** (Side-by-Side Drift Race, Live EARS-to-AST Fuzzer, Ed25519 Tamper Verifier, MCP & Crew)
-> - **[`https://kiroween-specforge.web.app/apps/iam-necromancer`](https://kiroween-specforge.web.app/apps/iam-necromancer)** — **Standalone App #1:** AWS IAM Least-Privilege & Tenant Boundary Studio
-> - **[`https://kiroween-specforge.web.app/apps/webhook-ossuary`](https://kiroween-specforge.web.app/apps/webhook-ossuary)** — **Standalone App #2:** Idempotent `BigInt` FinTech Webhook & Double-Entry Ledger Terminal
-> - **[`https://kiroween-specforge.web.app/mcp`](https://kiroween-specforge.web.app/mcp)** — **Live Streamable HTTP JSON-RPC 2.0 MCP Endpoint**
+> **🌐 Live Cloud Run Surfaces (Zero Install Needed):**
+> - **[`https://specforgeapp-uicbvhql2a-uc.a.run.app/`](https://specforgeapp-uicbvhql2a-uc.a.run.app/)** — **SpecForge Master Cockpit** (Side-by-Side Drift Race, Live EARS-to-AST Fuzzer, Ed25519 Tamper Verifier, MCP & Crew)
+> - **[`https://specforgeapp-uicbvhql2a-uc.a.run.app/apps/iam-necromancer`](https://specforgeapp-uicbvhql2a-uc.a.run.app/apps/iam-necromancer)** — **Standalone App #1:** AWS IAM Least-Privilege & Tenant Boundary Studio
+> - **[`https://specforgeapp-uicbvhql2a-uc.a.run.app/apps/webhook-ossuary`](https://specforgeapp-uicbvhql2a-uc.a.run.app/apps/webhook-ossuary)** — **Standalone App #2:** Idempotent `BigInt` FinTech Webhook & Double-Entry Ledger Terminal
+> - **[`https://specforgeapp-uicbvhql2a-uc.a.run.app/mcp`](https://specforgeapp-uicbvhql2a-uc.a.run.app/mcp)** — **Live Streamable HTTP JSON-RPC 2.0 MCP Endpoint**
 >
 > **⚡ 60-Second Local Judge Quickstart (Zero Dependencies — Stock Node.js 20+ Only):**
 > ```bash
