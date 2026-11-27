@@ -90,8 +90,9 @@ export function prewarmServerState() {
 
 function buildCorsHeaders(req) {
   const origin = String(req.headers.origin || '');
-  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-  if (!isLocalOrigin) return {};
+  const isAllowedOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    || /^https:\/\/kiroween-specforge(\.web\.app|\.firebaseapp\.com)$/i.test(origin);
+  if (!isAllowedOrigin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -101,6 +102,35 @@ function buildCorsHeaders(req) {
 }
 
 function readJsonBody(req, maxBytes = 512 * 1024) {
+  if (Buffer.isBuffer(req.rawBody)) {
+    if (req.rawBody.length > maxBytes) {
+      return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
+    }
+    const raw = req.rawBody.toString('utf8').trim();
+    if (!raw) return Promise.resolve({});
+    try {
+      return Promise.resolve(JSON.parse(raw));
+    } catch (err) {
+      return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
+    }
+  }
+  if (req.body !== undefined && req.body !== null && req.readableEnded) {
+    if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+        return Promise.reject(new Error('PAYLOAD_TOO_LARGE'));
+      }
+      const trimmed = req.body.trim();
+      if (!trimmed) return Promise.resolve({});
+      try {
+        return Promise.resolve(JSON.parse(trimmed));
+      } catch (err) {
+        return Promise.reject(new Error(`INVALID_JSON: ${err.message}`));
+      }
+    }
+    if (typeof req.body === 'object') {
+      return Promise.resolve(req.body);
+    }
+  }
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
