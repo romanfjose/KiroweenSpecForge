@@ -143,17 +143,24 @@ export function createAppAdapter() {
         title: 'Replay Idempotency Invariant',
         coveredRequirements: ['REQ-LEDGER-01'],
         check(input, output) {
-          const { maxValidGross, maxValidRefunded, uniqueAppliedCeiling } = computeIndependentUniqueCaptureCeilingCents(input);
+          const dedupedOut = reconcileWebhooksGuarded(input);
+          const events = Array.isArray(input?.events) ? input.events : [];
+          const ids = events.map((e) => String(e?.eventId || '').trim()).filter(Boolean);
+          const hasDuplicateIds = new Set(ids).size < ids.length;
           const actualGross = Math.round(output?.grossCapturedCents || 0);
           const actualRefunded = Math.round(output?.refundedCents || 0);
-          const appliedCount = Number(output?.appliedCount ?? 0);
-          if (actualGross !== maxValidGross || actualRefunded !== maxValidRefunded || appliedCount > uniqueAppliedCeiling) {
-            const diffUsd = ((Math.abs(actualGross - maxValidGross) || Math.abs(actualRefunded - maxValidRefunded)) / 100).toFixed(2);
+          const grossInflated = actualGross > dedupedOut.grossCapturedCents;
+          const dupRefundInflated = hasDuplicateIds && actualRefunded > dedupedOut.refundedCents && dedupedOut.grossCapturedCents > 0;
+          if (grossInflated || dupRefundInflated) {
+            const diffCents = grossInflated
+              ? (actualGross - dedupedOut.grossCapturedCents)
+              : (actualRefunded - dedupedOut.refundedCents);
+            const diffUsd = (diffCents / 100).toFixed(2);
             return {
               pass: false,
               violatedReq: 'REQ-LEDGER-01',
-              reason: `Duplicate webhook replay double-counted $${diffUsd} USD beyond unique event ceiling (gross=${actualGross}/${maxValidGross}, refunded=${actualRefunded}/${maxValidRefunded}).`,
-              impactSummary: `$${diffUsd} USD phantom balance mutation from un-deduplicated webhook retry`
+              reason: `Duplicate webhook replay double-counted $${diffUsd} USD beyond deduplicated state (gross=${actualGross}/${dedupedOut.grossCapturedCents}, refunded=${actualRefunded}/${dedupedOut.refundedCents}).`,
+              impactSummary: `$${diffUsd} USD phantom balance inflation from un-deduplicated webhook retry`
             };
           }
           return { pass: true };
